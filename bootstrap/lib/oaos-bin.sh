@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Release binaries of the Rust tools (docs/spec/oaos-cli.md §11, ADR 0003 R2 step 0).
+# Keep syntax compatible with macOS Bash 3.2. Needs platform.sh (os_detect, platform_sha256).
+#
+#   oaos_bin_path NAME     prints the path of a verified binary (NAME: oaos | oaos-portal)
+#
+# Exit codes: 0 found and verified · 3 BLOCKED (checksum mismatch, insecure source) ·
+# 4 no binary for this platform or release (callers keep the Shell implementation).
+#
+# Trust: bootstrap/oaos-bin.lock is committed with the repository and pins the release tag and
+# the SHA-256 of every asset; a downloaded file is used only when it matches the lock.
+# Overrides: OAOS_BIN (path of an oaos binary to use as is), OAOS_BIN_LOCK, OAOS_BIN_CACHE
+# (default ~/.oaos/bin), OAOS_BIN_OFFLINE=1 (never download), OAOS_BIN_BASE_URL (test mode
+# may use http://127.0.0.1).
+
+oaos_bin_repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+
+oaos_bin_target() {
+  local arch
+  case $(uname -m) in
+    x86_64|amd64) arch=x86_64 ;;
+    aarch64|arm64) arch=aarch64 ;;
+    *) return 4 ;;
+  esac
+  case ${OAOS_PLATFORM:-} in
+    linux) printf '%s-unknown-linux-musl\n' "$arch" ;;
+    macos) [[ $arch == aarch64 ]] && printf 'aarch64-apple-darwin\n' || return 4 ;;
+    windows-gitbash) [[ $arch == x86_64 ]] && printf 'x86_64-pc-windows-msvc\n' || return 4 ;;
+    *) return 4 ;;
+  esac
+}
+
+oaos_bin_asset() {
+  local target
+  target=$(oaos_bin_target) || return 4
+  case $1 in
+    oaos) ;;
+    oaos-portal) [[ $target == *-linux-musl ]] || return 4 ;;
+    *) printf 'oaos_bin_asset: unknown tool %s\n' "$1" >&2; return 4 ;;
+  esac
+  if [[ $target == *-windows-* ]]; then
+    printf '%s-%s.exe\n' "$1" "$target"
+  else
+    printf '%s-%s\n' "$1" "$target"
+  fi
+}
+
+# Lock lines: "# version <tag>" then "<sha256>  <asset>" (SHA256SUMS format).
+oaos_bin_lock_version() { sed -n 's/^# version \([A-Za-z0-9._-]*\)$/\1/p' "$1" | head -n 1; }
+oaos_bin_lock_sha() { awk -v asset="$2" '$2 == asset && $1 ~ /^[0-9a-f]{64}$/ {print $1; exit}' "$1"; }
+
+oaos_bin_matches() {
+  local actual
+  actual=$(platform_sha256 "$1" 2>/dev/null) || return 1
+  [[ $actual == "$2" ]]
+}
+
+oaos_bin_path() {
+  local name=$1 lock asset version sha cache_dir cached base url tmp
+  if [[ $name == oaos && -n ${OAOS_BIN:-} ]]; then
+    [[ -x $OAOS_BIN ]] || { printf 'BLOCKED: OAOS_BIN is not an executable: %s\n' "$OAOS_BIN" >&2; return 3; }
+    printf '%s\n' "$OAOS_BIN"; return 0
+  fi
+  lock=${OAOS_BIN_LOCK:-$oaos_bin_repo_root/bootstrap/oaos-bin.lock}
+  [[ -f $lock ]] || return 4
+  asset=$(oaos_bin_asset "$name") || return 4
+  version=$(oaos_bin_lock_version "$lock")
+  sha=$(oaos_bin_lock_sha "$lock" "$asset")
+  [[ -n $version && -n $sha ]] || return 4
+  cache_dir=${OAOS_BIN_CACHE:-${HOME:?}/.oaos/bin}/$version
+  cached=$cache_dir/$asset
+  if [[ -f $cached ]]; then
+    if oaos_bin_matches "$cached" "$sha"; then printf '%s\n' "$cached"; return 0; fi
+    rm -f -- "$cached"   # damaged or replaced cache entry: fetch again and verify
+  fi
+  [[ ${OAOS_BIN_OFFLINE:-0} == 1 ]] && return 4
+  base=${OAOS_BIN_BASE_URL:-https://github.com/openit-ai/open-agent-os/releases/download/$version}
+  case $base in
+    https://*) ;;
+    http://127.0.0.1:*|http://localhost:*) [[ ${OAOS_TEST_MODE:-0} == 1 ]] || {
+      printf 'BLOCKED: plain HTTP binary source outside test mode: %s\n' "$base" >&2; return 3; } ;;
+    *) printf 'BLOCKED: binary source must be https: %s\n' "$base" >&2; return 3 ;;
+  esac
+  url=${base%/}/$asset
+  mkdir -p -- "$cache_dir" && chmod 700 -- "${OAOS_BIN_CACHE:-$HOME/.oaos/bin}" "$cache_dir" 2>/dev/null || true
+  tmp=$cache_dir/.$asset.$$
+  if ! curl -fsSL --retry 2 --max-time 120 -o "$tmp" "$url"; then
+    rm -f -- "$tmp"
+    printf 'WARN: could not download %s; keeping the Shell implementation.\n' "$url" >&2
+    return 4
+  fi
+  if ! oaos_bin_matches "$tmp" "$sha"; then
+    rm -f -- "$tmp"
+    printf 'BLOCKED: %s does not match the SHA-256 pinned in %s.\n' "$asset" "$lock" >&2
+    return 3
+  fi
+  if ! { chmod 700 -- "$tmp" && mv -f -- "$tmp" "$cached"; }; then
+    rm -f -- "$tmp"; return 3
+  fi
+  printf '%s\n' "$cached"
+}

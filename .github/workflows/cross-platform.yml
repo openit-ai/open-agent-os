@@ -54,6 +54,10 @@ jobs:
           HERMES_HOME="$HOME/.hermes" bash bootstrap/tests/platform-smoke.sh
           env -u HERMES_HOME bash bootstrap/tests/platform-smoke.sh
 
+      # docs/spec/oaos-cli.md §11: release binary download and checksum check on every OS lane.
+      - name: Run release-binary helper smoke
+        run: bash bootstrap/tests/oaos-bin-smoke.sh
+
       - name: Run OS-applicable subsystem smoke
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -97,6 +101,8 @@ jobs:
             bootstrap/lib/platform.sh \
             bootstrap/lib/secret.sh \
             bootstrap/lib/mail.sh \
+            bootstrap/lib/oaos-bin.sh \
+            bootstrap/tests/oaos-bin-smoke.sh \
             bootstrap/bin/oaos-secret-set \
             bootstrap/verify/personal-verify.sh \
             bootstrap/migrate/personal-to-project.sh \
