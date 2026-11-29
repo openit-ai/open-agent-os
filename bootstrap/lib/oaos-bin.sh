@@ -83,7 +83,7 @@ oaos_bin_path() {
     *) printf 'BLOCKED: binary source must be https: %s\n' "$base" >&2; return 3 ;;
   esac
   url=${base%/}/$asset
-  mkdir -p -- "$cache_dir" && chmod 700 -- "${OAOS_BIN_CACHE:-$HOME/.oaos/bin}" "$cache_dir" 2>/dev/null || true
+  mkdir -p -- "$cache_dir" && chmod 700 "${OAOS_BIN_CACHE:-$HOME/.oaos/bin}" "$cache_dir" 2>/dev/null || true
   tmp=$cache_dir/.$asset.$$
   if ! curl -fsSL --retry 2 --max-time 120 -o "$tmp" "$url"; then
     rm -f -- "$tmp"
@@ -95,7 +95,7 @@ oaos_bin_path() {
     printf 'BLOCKED: %s does not match the SHA-256 pinned in %s.\n' "$asset" "$lock" >&2
     return 3
   fi
-  if ! { chmod 700 -- "$tmp" && mv -f -- "$tmp" "$cached"; }; then
+  if ! { chmod 700 "$tmp" && mv -f -- "$tmp" "$cached"; }; then
     rm -f -- "$tmp"; return 3
   fi
   printf '%s\n' "$cached"
