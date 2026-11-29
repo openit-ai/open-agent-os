@@ -6,7 +6,10 @@ set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 server_pid=''
-cleanup() { [[ -n $server_pid ]] && kill "$server_pid" 2>/dev/null; rm -rf -- "$temp_root"; }
+cleanup() {
+  if [[ -n $server_pid ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
+  rm -rf -- "$temp_root" 2>/dev/null || true
+}
 trap cleanup EXIT
 fail() { printf 'FAIL: %s\n' "$1" >&2; [[ -f $temp_root/http.log ]] && tail -n 20 "$temp_root/http.log" >&2; exit 1; }
 # shellcheck source=bootstrap/lib/platform.sh
@@ -34,7 +37,8 @@ unset OAOS_BIN OAOS_BIN_CACHE OAOS_BIN_OFFLINE
 requests() { grep -c "GET /$asset" "$temp_root/http.log" || true; }
 
 # 1. download + verify + cache
-path=$(oaos_bin_path oaos) || fail "first resolve exited $?"
+code=0; path=$(oaos_bin_path oaos 2>"$temp_root/err") || code=$?
+[[ $code == 0 ]] || fail "first resolve exited $code: $(cat "$temp_root/err")"
 [[ $path == "$HOME/.oaos/bin/v0.0.0-test/$asset" && -x $path ]] || fail "unexpected path $path"
 [[ $(platform_sha256 "$path") == "$sha" ]] || fail 'cached binary differs from the lock'
 [[ $(requests) == 1 ]] || fail 'expected one download'

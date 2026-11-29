@@ -47,7 +47,8 @@ oaos_bin_asset() {
 
 # Lock lines: "# version <tag>" then "<sha256>  <asset>" (SHA256SUMS format).
 oaos_bin_lock_version() { sed -n 's/^# version \([A-Za-z0-9._-]*\)$/\1/p' "$1" | head -n 1; }
-oaos_bin_lock_sha() { awk -v asset="$2" '$2 == asset && $1 ~ /^[0-9a-f]{64}$/ {print $1; exit}' "$1"; }
+# BSD awk (macOS) has no {n} intervals: check the length instead.
+oaos_bin_lock_sha() { awk -v asset="$2" '$2 == asset && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ {print $1; exit}' "$1"; }
 
 oaos_bin_matches() {
   local actual
