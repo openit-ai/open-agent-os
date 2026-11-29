@@ -1,0 +1,72 @@
+name: Rust
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    name: Rust checks (fmt, clippy, test, deny)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # rustup is preinstalled on GitHub runners; rust-toolchain.toml selects
+      # the pinned version and components on first use.
+      - name: Show toolchain
+        run: rustup show active-toolchain && cargo --version
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - name: cargo test
+        run: cargo test --all-features --locked
+      - name: cargo deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, musl: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install musl tools
+        if: matrix.musl
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - name: Add target
+        run: rustup target add ${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }} -p oaos
+      - name: Smoke run and checksum
+        run: |
+          bin=target/${{ matrix.target }}/release/oaos
+          [[ "$RUNNER_OS" == Windows ]] && bin="$bin.exe"
+          "$bin" version --json
+          mkdir -p dist
+          cp "$bin" "dist/oaos-${{ matrix.target }}$([[ "$RUNNER_OS" == Windows ]] && echo .exe)"
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum oaos-* > SHA256SUMS-${{ matrix.target }}
+          else shasum -a 256 oaos-* > SHA256SUMS-${{ matrix.target }}; fi
+          cat SHA256SUMS-${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oaos-${{ matrix.target }}
+          path: dist/
+          retention-days: 14

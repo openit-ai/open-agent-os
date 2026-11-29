@@ -1,0 +1,6 @@
+# Pinned toolchain for every Rust crate in this repository.
+# Bump through a pull request (docs/adr/0003-rust-language-transition.md §4).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

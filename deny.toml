@@ -1,0 +1,41 @@
+# cargo-deny policy (docs/adr/0003-rust-language-transition.md §4).
+# Run: cargo deny check
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec advisories: vulnerable or unmaintained crates fail the check.
+yanked = "deny"
+
+[licenses]
+# Compatible with shipping alongside Apache-2.0 (Personal/Project) and
+# BUSL-1.1 (Company) code. Copyleft and source-available licenses are excluded.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+# Allow-list entries stay even before a dependency uses them.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Workspace crates are not published (publish = false); Company crates carry
+# BUSL-1.1 and are checked by the repository license files instead.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

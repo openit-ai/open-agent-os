@@ -45,3 +45,6 @@ deploy/nginx/certs/*.key
 
 .release-*/
 .test-home/
+
+# Rust
+/target/
