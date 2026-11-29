@@ -129,49 +129,141 @@ class Config:
         return value.strip().lower() not in ("off", "0", "false", "no")
 
 
-def parse_env_value(raw):
-    raw = raw.strip()
-    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
-        return re.sub(r'\\(.)', r'\1', raw[1:-1])
-    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
-        return raw[1:-1]
-    return raw
+# Hermes reads ~/.hermes/.env with python-dotenv 1.2 rules (override=True). The portal must read
+# the same values, so this is a standard-library re-implementation of those rules, checked against
+# python-dotenv by bootstrap/tests/env-parser-diff.sh (same rules as crates/oaos-env).
+_WS = r"[\s\x1c-\x1f]"
+_HWS = r"[^\S\r\n]"
+_ENV_RE = {name: re.compile(pattern) for name, pattern in {
+    "multiline_ws": _WS + "*", "hws": _HWS + "*", "export": "(?:export" + _HWS + "+)?",
+    "single_key": r"'([^']+)'", "key": r"([^=\#\s]+)", "equal": "(=" + _HWS + "*)",
+    "single_value": r"'((?:\\'|[^'])*)'", "double_value": r'"((?:\\"|[^"])*)"',
+    "unquoted_value": r"([^\r\n]*)", "comment": "(?:" + _HWS + r"*#[^\r\n]*)?",
+    "eol": _HWS + r"*(?:\r\n|\n|\r|\Z)", "rest": r"[^\r\n]*(?:\r|\n|\r\n)?"}.items()}
+_ENV_VAR = re.compile(r"\$\{(?P<name>[^}:]*)(?::-(?P<default>[^}]*))?\}")
+_ESCAPES = {"\\": "\\", "'": "'", '"': '"', "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+
+
+class _NoMatch(Exception):
+    pass
+
+
+def _env_decode(value, double):
+    allowed = _ESCAPES if double else {"\\": "\\", "'": "'"}
+    out, i = [], 0
+    while i < len(value):
+        if value[i] == "\\" and i + 1 < len(value) and value[i + 1] in allowed:
+            out.append(allowed[value[i + 1]])
+            i += 2
+        else:
+            out.append(value[i])
+            i += 1
+    return "".join(out)
+
+
+def parse_env_text(text):
+    """[(key or None, value or None, original text)] for every statement, python-dotenv style."""
+    pos, out = 0, []
+
+    def read(name):
+        nonlocal pos
+        match = _ENV_RE[name].match(text, pos)
+        if not match:
+            raise _NoMatch()
+        pos = match.end()
+        return match.group(1) if match.groups() and match.group(1) is not None else match.group(0)
+
+    while pos < len(text):
+        mark = pos
+        read("multiline_ws")
+        if pos >= len(text):
+            out.append((None, None, text[mark:]))
+            break
+        key = value = None
+        try:
+            read("export")
+            peek = text[pos:pos + 1]
+            key = None if peek == "#" else read("single_key") if peek == "'" else read("key")
+            read("hws")
+            if text[pos:pos + 1] == "=":
+                read("equal")
+                peek = text[pos:pos + 1]
+                if peek == "'":
+                    value = _env_decode(read("single_value"), False)
+                elif peek == '"':
+                    value = _env_decode(read("double_value"), True)
+                elif peek in ("", "\n", "\r"):
+                    value = ""
+                else:
+                    value = re.sub(_WS + r"+#.*", "", read("unquoted_value")).rstrip()
+            read("comment")
+            read("eol")
+        except _NoMatch:
+            key = value = None
+            read("rest")
+        out.append((key, value, text[mark:pos]))
+    return out
+
+
+def resolve_env(bindings, environment):
+    """${NAME} / ${NAME:-default} against earlier keys, then the environment; later keys win."""
+    values = {}
+    for key, value, _ in bindings:
+        if key is None:
+            continue
+        if value is not None:
+            def expand(match):
+                name, default = match.group("name"), match.group("default") or ""
+                if name in values:
+                    return values[name] or ""
+                return environment.get(name, default)
+            value = _ENV_VAR.sub(expand, value)
+        values[key] = value
+    return {key: value for key, value in values.items() if value is not None}
 
 
 def read_env(path):
-    values = {}
     try:
-        with open(path, encoding="utf-8") as source:
-            for line in source:
-                line = line.rstrip("\n")
-                match = re.match(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=(.*)$", line)
-                if match and match.group(1) not in values:
-                    values[match.group(1)] = parse_env_value(match.group(2))
+        with open(path, encoding="utf-8", errors="replace") as source:  # universal newlines, like Hermes
+            text = source.read()
     except OSError:
-        pass
-    return values
+        return {}
+    return resolve_env(parse_env_text(text), os.environ)
+
+
+def is_plain_env_value(value):
+    """KEY=value written unquoted reads back as exactly value."""
+    return bool(value) and not re.search(r"[\s\x1c-\x1f'\"#\\]", value) and "${" not in value
 
 
 def env_put(path, key, value):
-    """Atomically replace KEY in the Hermes .env (first definition kept, duplicates dropped)."""
-    if not re.match(r"^[A-Z][A-Z0-9_]*$", key) or "\n" in value or "\r" in value:
+    """Atomically sets KEY to a plain value: first definition replaced, later ones dropped,
+    every other statement kept verbatim."""
+    if not re.match(r"^[A-Z][A-Z0-9_]*\Z", key) or not is_plain_env_value(value):
         raise ValueError("invalid env entry")
-    lines, found = [], False
-    with contextlib.suppress(FileNotFoundError):
+    try:
         with open(path, encoding="utf-8") as source:
-            for line in source.read().splitlines():
-                if re.match(r"^\s*(?:export\s+)?%s=" % key, line):
-                    if not found:
-                        lines.append("%s=%s" % (key, value))
-                        found = True
-                    continue
-                lines.append(line)
-    if not found:
-        lines.append("%s=%s" % (key, value))
+            text = source.read()
+    except FileNotFoundError:
+        text = ""
+    parts, written = [], False
+    for found, _, original in parse_env_text(text):
+        if found == key:
+            if not written:
+                lead = original[:len(original) - len(original.lstrip())]
+                parts.append("%s%s=%s\n" % (lead, key, value))
+                written = True
+            continue
+        parts.append(original)
+    out = "".join(parts)
+    if not written:
+        if out and not out.endswith("\n"):
+            out += "\n"
+        out += "%s=%s\n" % (key, value)
     tmp = "%s.oaos-portal.%d" % (path, os.getpid())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as target:
-        target.write("\n".join(lines) + "\n")
+        target.write(out)
         target.flush()
         os.fsync(target.fileno())
     os.chmod(tmp, 0o600)

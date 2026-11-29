@@ -38,8 +38,8 @@
 | C-23 | 같은 키의 첫 줄을 바꾸고 뒤의 중복 줄은 지운다. 없으면 끝에 붙인다. 줄 판정은 `export KEY=`, 소문자 키, `KEY = 값`(등호 앞뒤 공백)도 같은 키로 본다 | `secret.sh:49-52, 100-113` | 구현 | 간접 |
 | C-24 | 쓰기는 `platform_atomic_write`(C-47) → `platform_secret_check`(C-46)로 보호 상태를 다시 읽는다. 실패하면 3. 드라이런이면 쓰지 않고 0 | `secret.sh:115-126` | 구현 | 시험(`platform-smoke.sh:208-220, 311-321`) |
 | C-25 | 값은 인자·로그·상태 파일·표준출력에 나가지 않는다. 안내 문구에는 키 이름만 쓴다 | `secret.sh:17, 126` | 구현 | 시험(`platform-smoke.sh:311-315`) |
-| C-26 | `oaos_env_get KEY`: 값을 읽어 따옴표를 푼다 | `secret.sh:129-150` | **결함**: 같은 키가 두 줄이면 **마지막 줄**을 돌려준다. 포털(Python·Rust)의 `read_env`는 **첫 줄**을, `oaos_secret_set`도 첫 줄 자리를 쓴다. 재현: `.env`에 `DUP=first`·`DUP=second` → `oaos_env_get DUP`는 `second`, 포털은 `first` | **공백** |
-| C-27 | 읽는 쪽마다 줄 문법이 다르다 | `secret.sh:51`, `editions/project/portal/server.py`(`read_env`) | **결함**: `KEY = abc`를 `oaos_env_get`은 `abc`로 읽고, 포털은 읽지 않는다. 재현: 위와 같은 방법. Hermes 자체 파서가 어느 쪽인지는 확인하지 못했다(추측) | **공백** |
+| C-26 | `oaos_env_get KEY`: 값을 읽어 따옴표를 푼다 | `secret.sh:129-150` | **기준 확정·포털 수정(2026-11-29)**: 정답은 Hermes가 쓰는 python-dotenv 1.2.2 규칙(같은 키는 **마지막 줄**, `override=True`)이다. 포털 Python·Rust는 첫 줄을 읽던 결함을 고쳐 공용 `crates/oaos-env`(Rust)·`server.py`(Python) 파서로 맞췄다. Shell `oaos_env_get`은 중복 키는 맞지만 주석·`${VAR}` 확장은 다르다 → 바이너리 배포(단계 0) 뒤 `oaos env get`으로 바꾼다 | 시험(`env-parser-diff.sh`, 포털·oaos-env) · Shell은 공백 |
+| C-27 | 읽는 쪽마다 줄 문법이 다르다 | `secret.sh:51`, `editions/project/portal/server.py`(`read_env`) | **기준 확정·포털 수정(2026-11-29)**: Hermes(python-dotenv)는 `KEY = 값`을 읽고, `export `·소문자 키·`'따옴표 키'`를 받으며, 따옴표 없는 값의 ` #주석`을 떼고, 모든 값에서 `${NAME}`·`${NAME:-기본값}`을 확장하고, 문법이 틀린 줄(`A="x" junk`, `=x`)은 통째로 버린다(Hermes 로더로 실측). 포털과 `oaos env`는 이 규칙으로 맞췄다. Shell은 단계 0 뒤 전환 | 시험(차등 623건) · Shell은 공백 |
 | C-28 | `oaos_secret_present KEY`: 공백·따옴표를 뺀 값이 비어 있지 않으면 참. 아무것도 출력하지 않는다 | `secret.sh:54-67` | 구현 | 시험(`platform-smoke.sh`) |
 | C-29 | `oaos_gate_value KEY`(비밀 아닌 게이트 값): `.env`에 있으면 그 값, 없으면 같은 이름의 환경 변수를 읽어 `.env`에 저장한다 | `secret.sh:152-162` | 구현 | **공백**(직접) |
 | C-30 | `oaos_secret_value KEY`(비밀 게이트 값): `.env`만 읽는다. 같은 이름의 환경 변수가 있으면 경고하고 무시한다(명령행에서 왔을 가능성) | `secret.sh:164-171`, 설계 §2.3-2 | 구현 | **공백**(직접) |
@@ -118,8 +118,8 @@
 
 - 명세 항목: 59개(C-01~C-88, 번호는 절마다 건너뜀).
 - 결함 6건(직접 확인):
-  1. C-26 `oaos_env_get`은 중복 키에서 마지막 줄, 포털은 첫 줄을 읽는다(재현함).
-  2. C-27 `KEY = 값`을 `oaos_env_get`만 읽고 포털은 읽지 않는다(재현함).
+  1. C-26 `oaos_env_get`은 중복 키에서 마지막 줄, 포털은 첫 줄을 읽는다(재현함). → Hermes 기준은 마지막 줄. 포털 수정(2026-11-29)
+  2. C-27 `KEY = 값`을 `oaos_env_get`만 읽고 포털은 읽지 않는다(재현함). → Hermes는 읽는다. 포털 수정(2026-11-29)
   3. C-46 macOS 비밀 파일 확인이 상위 디렉터리 쓰기 권한을 보지 않는다(코드 대조).
   4. C-47 원자적 쓰기 실패 종료 코드가 레인마다 다르다(L 1, M·W 3)(코드 대조).
   5. C-07 `jq`·Python이 모두 없으면 상태 파일 검사가 유효로 통과한다(코드 근거, 경미).

@@ -1,0 +1,15 @@
+[package]
+name = "oaos-env"
+description = "Hermes .env reading and writing with python-dotenv 1.2 semantics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = "1"
+
+[lints]
+workspace = true
