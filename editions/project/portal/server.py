@@ -44,6 +44,7 @@ SCHEMA_VERSION = 1
 CODE_TTL = 600
 CODE_ATTEMPTS = 5
 UNVERIFIED_PURGE = 86400
+NOTIFY_RETRY = 600
 MAX_BODY = 16384
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$")
 MM_ID_RE = re.compile(r"^[a-z0-9]{26}$")
@@ -87,6 +88,10 @@ def now():
     return int(time.time())
 
 
+class BodyTooLarge(ValueError):
+    pass
+
+
 # --- configuration ------------------------------------------------------------------------
 
 class Config:
@@ -108,6 +113,7 @@ class Config:
         self.retention_days = max(1, int(environ.get("OAOS_PORTAL_RETENTION_DAYS") or 30))
         self.ip_limit = int(environ.get("OAOS_PORTAL_IP_LIMIT") or 5)
         self.email_limit = int(environ.get("OAOS_PORTAL_EMAIL_LIMIT") or 3)
+        self.notify_retry = max(0, int(environ.get("OAOS_PORTAL_NOTIFY_RETRY_SECONDS") or NOTIFY_RETRY))
         # Test-only overrides: plain SMTP to a local mock and a gateway restart stand-in.
         self.smtp_port = int(environ.get("OAOS_PORTAL_SMTP_PORT") or 587) if TEST_MODE else 587
         self.smtp_plain = TEST_MODE and environ.get("OAOS_PORTAL_SMTP_PLAIN") == "1"
@@ -546,7 +552,19 @@ class Portal:
                            (now(), row["id"]))
                 self.store.audit(db, "portal", "purge", row["id"], "personal-data-removed")
             db.execute("DELETE FROM rate WHERE at < ?", (now() - 3600,))
+        self.retry_notifications()
         return self.sync_allowlist()
+
+    def retry_notifications(self):
+        """Pending requests whose administrator DM never went out are sent again (P-31)."""
+        rows = self.store.all(
+            "SELECT r.id FROM requests r WHERE r.state = 'pending' AND NOT EXISTS ("
+            " SELECT 1 FROM audit a WHERE a.request_id = r.id AND a.action = 'notify-admins' AND a.result = 'sent')"
+            " AND COALESCE((SELECT MAX(a.at) FROM audit a WHERE a.request_id = r.id AND a.action = 'notify-admins'), 0) <= ?",
+            (now() - self.config.notify_retry,))
+        for row in rows:
+            self.notify_admins(row["id"])
+        return len(rows)
 
     def sync_allowlist(self):
         waiting = self.store.all("SELECT id, email FROM requests WHERE state = 'approved' AND allowlisted_at IS NULL AND email IS NOT NULL")
@@ -559,6 +577,14 @@ class Portal:
         if not found:
             return 0
         env = self.config.env()
+        if env.get("MATTERMOST_ALLOW_ALL_USERS", "").strip().lower() in ("true", "1", "yes"):
+            # Hermes admits every Mattermost user before it reads the allowlist: nothing to add,
+            # no gateway restart. The match is still recorded for the Company candidates.
+            with self.store.tx() as db:
+                for request_id, user_id in found:
+                    db.execute("UPDATE requests SET mattermost_user_id = ?, allowlisted_at = ? WHERE id = ?", (user_id, now(), request_id))
+                    self.store.audit(db, "portal", "allowlist", request_id, "allow-all", "user %s" % user_id)
+            return len(found)
         current = [item for item in re.split(r"[,\s]+", env.get("MATTERMOST_ALLOWED_USERS", "")) if MM_ID_RE.match(item)]
         merged = current + [user_id for _, user_id in found if user_id not in current]
         if merged != current:
@@ -675,7 +701,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def body(self):
         length = int(self.headers.get("Content-Length") or 0)
         if length < 0 or length > MAX_BODY:
-            raise ValueError("body too large")
+            raise BodyTooLarge("body too large")
         return self.rfile.read(length)
 
     def csrf_cookie(self):
@@ -736,6 +762,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send(400, code_form(csrf, form.get("request", ""), "wrong"))
             else:
                 self.send(200, message_page(result))
+        except BodyTooLarge:
+            self.close_connection = True
+            self.send(413, message_page("invalid"))
         except (ValueError, UnicodeDecodeError):
             self.send(400, message_page("invalid"))
         except RuntimeError as error:

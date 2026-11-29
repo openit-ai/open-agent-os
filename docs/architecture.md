@@ -256,8 +256,9 @@ open-agent-os/
 │   ├── migrate/                 # personal-to-project · project-to-company
 │   └── tests/                   # 스모크(무DB + pg_virtualenv DB 스모크) · fixtures/(모의 Outline API) — CI 실행
 ├── crates/oaos/                 # Rust CLI `oaos`(ADR 0003 — R0 골격, R2에서 bootstrap/lib 공용 기능 이전)
+├── crates/oaos-portal/          # Rust Project 포털(ADR 0003 R1 — 명세 시험 통과, 설치 전환은 R2)
 ├── Cargo.toml · Cargo.lock · rust-toolchain.toml · deny.toml   # Rust workspace·툴체인 고정·의존성 정책
-├── docs/                        # 최종본 설계 문서(버전 없는 파일명) · adr/(설계 결정 기록)
+├── docs/                        # 최종본 설계 문서(버전 없는 파일명) · adr/(설계 결정 기록) · spec/(구성 요소별 기능 명세)
 └── .github/workflows/           # Personal 3-OS 매트릭스 · Company/Project 스모크 · Rust(검사 + 4개 대상 빌드)
 ```
 
@@ -328,7 +329,7 @@ open-agent-os/
 
 - 모든 판정은 **실측 명령 출력·리드백**으로만 한다(문서·구두 보고 금지).
 
-**구현 언어 전환(R 트랙, [ADR 0003](adr/0003-rust-language-transition.md), 2026-11-29 승인)**: 상시 서비스·공용 도구·비밀값/권한 코드를 Rust로 옮기면서 완성도를 높인다. 구성 요소마다 기능 명세 → 차이 감사 → 시험 보강 → 구현 → 측정 순서로 하고, 옛 동작을 그대로 옮기는 것을 목표로 삼지 않는다. R0 기반(완료) → R1 Project 포털 → R2 `oaos` CLI·종료 코드 통일(`0 PASS · 1 FAIL · 2 MANUAL · 3 BLOCKED`) → R3 Company(런타임 단일 진입점 O2·연동 왕복 O3·부하 하네스 O8 포함) → R4 옛 구현 제거. R 트랙도 D 트랙처럼 CI로 판정하며, 실설치 검증(V)과 섞어 표기하지 않는다.
+**구현 언어 전환(R 트랙, [ADR 0003](adr/0003-rust-language-transition.md), 2026-11-29 승인)**: 상시 서비스·공용 도구·비밀값/권한 코드를 Rust로 옮기면서 완성도를 높인다. 구성 요소마다 기능 명세 → 차이 감사 → 시험 보강 → 구현 → 측정 순서로 하고, 옛 동작을 그대로 옮기는 것을 목표로 삼지 않는다. R0 기반(완료) → R1 Project 포털(명세 [`spec/project-portal.md`](spec/project-portal.md)·Rust 구현·명세 시험, 설치 전환은 R2) → R2 `oaos` CLI·종료 코드 통일(`0 PASS · 1 FAIL · 2 MANUAL · 3 BLOCKED`) → R3 Company(런타임 단일 진입점 O2·연동 왕복 O3·부하 하네스 O8 포함) → R4 옛 구현 제거. R 트랙도 D 트랙처럼 CI로 판정하며, 실설치 검증(V)과 섞어 표기하지 않는다.
 
 ## 8. 미결 결정 사항
 

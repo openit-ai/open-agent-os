@@ -9,9 +9,9 @@ Writes STATE_DIR/http.port and STATE_DIR/smtp.port, then serves until killed.
   MOCK_OUTLINE_TOKEN or the request gets 401.
 - Behaviour switches (files in STATE_DIR, read per request): mm-invite-off (team mail invite
   answers 403), outline-invite-off (users.invite answers 403), signups.json ({email: user_id}
-  for /users/email lookups).
+  for /users/email lookups), mm-dm-fail (POST /posts answers 500).
 - SMTP: plain, AUTH PLAIN accepted for MOCK_SMTP_USER / MOCK_SMTP_PASSWORD; each message is
-  written to STATE_DIR/mail/<n>.eml.
+  written to STATE_DIR/mail/<n>.eml. With STATE_DIR/smtp-fail present every RCPT answers 550.
 """
 import base64
 import http.server
@@ -72,6 +72,8 @@ class HTTP(http.server.BaseHTTPRequestHandler):
         if path == "/api/v4/channels/direct":
             return self.reply(201, {"id": "d" * 26})
         if path == "/api/v4/posts":
+            if flag("mm-dm-fail"):
+                return self.reply(500, {"id": "store.sql_post.save.app_error"})
             return self.reply(201, {"id": "p" * 26})
         if path.startswith("/api/v4/users/email/"):
             signups = {}
@@ -129,6 +131,8 @@ class SMTP(socketserver.StreamRequestHandler):
                     send("235 ok")
                 else:
                     send("535 bad credentials")
+            elif verb == "RCPT" and flag("smtp-fail"):
+                send("550 mailbox unavailable")
             elif verb in ("MAIL", "RCPT"):
                 send("250 ok" if authed else "530 auth required")
             elif verb == "DATA":

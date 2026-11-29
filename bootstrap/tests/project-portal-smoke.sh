@@ -2,6 +2,10 @@
 # Project portal (ADR 0002): application, mail code, Mattermost approval, invites, allowlist
 # sync, audit, retention, page rendering, backup and the portal install stage, against local
 # mock Mattermost/Outline/SMTP servers. No real host service is touched.
+# The checks follow docs/spec/project-portal.md (P-xx IDs).
+#
+# OAOS_PORTAL_IMPL=python (default) runs editions/project/portal/server.py;
+# OAOS_PORTAL_IMPL=rust runs the binary at OAOS_PORTAL_RUST_BIN (crates/oaos-portal).
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
@@ -12,6 +16,14 @@ for name in ${!OAOS_@} ${!MATTERMOST_@} ${!OUTLINE_@}; do unset "$name"; done
 unset HERMES_HOME
 server="$repo_root/editions/project/portal/server.py"
 render="$repo_root/editions/project/portal/render-site.py"
+impl=${OAOS_PORTAL_IMPL:-python}
+case $impl in
+  python) portal_cmd=(python3 -I "$server") ;;
+  rust) [[ -x ${OAOS_PORTAL_RUST_BIN:-} ]] || { printf 'FAIL: OAOS_PORTAL_RUST_BIN is not an executable\n' >&2; exit 1; }
+        portal_cmd=("$OAOS_PORTAL_RUST_BIN") ;;
+  *) printf 'FAIL: unknown OAOS_PORTAL_IMPL=%s\n' "$impl" >&2; exit 1 ;;
+esac
+printf 'portal implementation: %s\n' "$impl"
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
   for file in "$temp_root"/*.log "$temp_root"/*.out "$temp_root"/*.err; do [[ -f $file ]] && { printf '\n--- %s ---\n' "$file" >&2; tail -n 40 "$file" >&2; }; done
@@ -55,14 +67,15 @@ portal_env=(HOME="$home" HERMES_HOME="$home/.hermes" OAOS_TEST_MODE=1 OAOS_PORTA
   OAOS_PORTAL_PUBLIC_URL=https://portal.example.com OAOS_PORTAL_CHAT_URL=https://chat.example.com
   OAOS_PORTAL_NOTE_URL=https://note.example.com OAOS_MATTERMOST_API="http://127.0.0.1:$http_port"
   OAOS_OUTLINE_API="http://127.0.0.1:$http_port" OAOS_PORTAL_SMTP_PORT="$smtp_port" OAOS_PORTAL_SMTP_PLAIN=1
-  OAOS_PORTAL_SYNC_SECONDS=3600 OAOS_PORTAL_IP_LIMIT=6
+  OAOS_PORTAL_SYNC_SECONDS=3600 OAOS_PORTAL_IP_LIMIT=6 OAOS_PORTAL_NOTIFY_RETRY_SECONDS=0
   OAOS_PORTAL_RESTART_CMD="touch $temp_root/gateway-restarted")
-env "${portal_env[@]}" python3 -I "$server" 2>"$temp_root/server.err" &
+env "${portal_env[@]}" "${portal_cmd[@]}" 2>"$temp_root/server.err" &
 pids+=($!)
 base="http://127.0.0.1:$port"
 for _ in $(seq 1 50); do curl -fsS "$base/api/portal/health" >/dev/null 2>&1 && break; sleep 0.1; done
 health=$(curl -fsS "$base/api/portal/health") || fail 'portal health endpoint'
-[[ $health == *'"status": "ok"'* && $health == *'"apply": "on"'* ]] || fail "unexpected health: $health"
+json_field() { python3 -c 'import json, sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
+[[ $(json_field "$health" status) == ok && $(json_field "$health" apply) == on && $(json_field "$health" schema) == 1 ]] || fail "unexpected health: $health"
 [[ $(stat -c '%a' "$home/oaos/portal") == 700 && $(stat -c '%a' "$home/oaos/portal/portal.db") == 600 ]] || fail 'portal directory/database modes'
 printf 'PASS: service starts on loopback; portal directory 700 and portal.db 600\n'
 
@@ -80,7 +93,7 @@ print(m.get_payload(decode=True).decode())'
 last_code() { last_mail | grep -oE '\b[0-9]{6}\b' | head -n1; }
 jar="$temp_root/cookies"
 open_form() { rm -f "$jar"; curl -fsS -c "$jar" "$base/apply" > "$temp_root/form.out"; csrf=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$temp_root/form.out" | head -n1); [[ -n $csrf ]] || fail 'apply form has no CSRF token'; }
-post() { curl -sS -o "$temp_root/post.out" -w '%{http_code}' -b "$jar" -H 'X-Real-IP: 203.0.113.7' "$base$1" "${@:2}"; }
+post() { curl -sS -o "$temp_root/post.out" -w '%{http_code}' -b "$jar" -H "X-Real-IP: ${ip:-203.0.113.7}" "$base$1" "${@:2}"; }
 apply() {
   post /api/portal/apply --data-urlencode "csrf=$csrf" --data-urlencode "name=$1" --data-urlencode "email=$2" \
     --data-urlencode 'org=OpenIT' --data-urlencode 'purpose=team chat and wiki' --data-urlencode 'consent=yes' "${@:3}"
@@ -159,15 +172,24 @@ printf 'PASS: invite-link and manual Outline fallbacks; rejection mail\n'
 # --- allowlist sync, retention, audit -------------------------------------------------------
 signed=$(printf 'n%.0s' {1..26})
 printf '{"applicant@example.com": "%s"}\n' "$signed" > "$state/signups.json"
-[[ $(env "${portal_env[@]}" python3 -I "$server" --sync-once 2>"$temp_root/sync.err") == 1 ]] || fail 'sync did not match the signed-up applicant'
+[[ $(env "${portal_env[@]}" "${portal_cmd[@]}" --sync-once 2>"$temp_root/sync.err") == 1 ]] || fail 'sync did not match the signed-up applicant'
 grep -Fqx "MATTERMOST_ALLOWED_USERS=$existing,$signed" "$home/.hermes/.env" || fail 'allowlist not extended in place'
 grep -Fqx "MATTERMOST_TOKEN=$mm_token" "$home/.hermes/.env" || fail 'other .env entries changed'
 [[ $(stat -c '%a' "$home/.hermes/.env") == 600 ]] || fail 'Hermes .env lost mode 600'
 [[ -f $temp_root/gateway-restarted ]] || fail 'gateway not restarted after the allowlist change'
 rm -f "$temp_root/gateway-restarted"
-[[ $(env "${portal_env[@]}" python3 -I "$server" --sync-once 2>>"$temp_root/sync.err") == 0 && ! -e $temp_root/gateway-restarted ]] || fail 'sync repeated work'
+[[ $(env "${portal_env[@]}" "${portal_cmd[@]}" --sync-once 2>>"$temp_root/sync.err") == 0 && ! -e $temp_root/gateway-restarted ]] || fail 'sync repeated work'
+# With MATTERMOST_ALLOW_ALL_USERS the allowlist is left alone and the gateway is not restarted.
+second_user=$(printf 'q%.0s' {1..26})
+printf '{"applicant@example.com": "%s", "second@example.com": "%s"}\n' "$signed" "$second_user" > "$state/signups.json"
+printf 'MATTERMOST_ALLOW_ALL_USERS=true\n' >> "$home/.hermes/.env"
+[[ $(env "${portal_env[@]}" "${portal_cmd[@]}" --sync-once 2>>"$temp_root/sync.err") == 1 ]] || fail 'allow-all sync did not record the match'
+grep -Fqx "MATTERMOST_ALLOWED_USERS=$existing,$signed" "$home/.hermes/.env" || fail 'allow-all mode changed the allowlist'
+[[ ! -e $temp_root/gateway-restarted ]] || fail 'allow-all mode restarted the gateway'
+[[ $(sql "SELECT mattermost_user_id FROM requests WHERE id = '$rid2'") == "$second_user" ]] || fail 'allow-all match not stored'
+sed -i '/^MATTERMOST_ALLOW_ALL_USERS=true$/d' "$home/.hermes/.env"
 sql "UPDATE requests SET decided_at = decided_at - 40 * 86400 WHERE id = '$rid3'" >/dev/null
-env "${portal_env[@]}" python3 -I "$server" --sync-once >/dev/null 2>>"$temp_root/sync.err"
+env "${portal_env[@]}" "${portal_cmd[@]}" --sync-once >/dev/null 2>>"$temp_root/sync.err"
 [[ $(sql "SELECT COALESCE(name, '') || COALESCE(email, '') || '|' || (purged_at IS NOT NULL) FROM requests WHERE id = '$rid3'") == '|1' ]] || fail 'rejected request kept personal data past retention'
 [[ -n $(sql "SELECT email FROM requests WHERE id = '$rid'") ]] || fail 'approved request lost its data'
 if sql "UPDATE audit SET result = 'x'" >/dev/null 2>&1 || sql "DELETE FROM audit" >/dev/null 2>&1; then fail 'audit rows could be changed'; fi
@@ -175,7 +197,89 @@ for action in apply verify notify-admins decide invite result-mail allowlist gat
   [[ -n $(sql "SELECT 1 FROM audit WHERE action = '$action' LIMIT 1") ]] || fail "audit lacks $action"
 done
 [[ -z $(sql "SELECT detail FROM audit WHERE detail LIKE '%@%'") ]] || fail 'audit holds a mail address'
-printf 'PASS: allowlist sync with one gateway restart, retention purge, append-only audit without mail addresses\n'
+printf 'PASS: allowlist sync with one gateway restart (none under MATTERMOST_ALLOW_ALL_USERS), retention purge, append-only audit without mail addresses\n'
+
+# --- specification gaps (docs/spec/project-portal.md §6) ------------------------------------
+sync_once() { env "${portal_env[@]}" "$@" "${portal_cmd[@]}" --sync-once 2>>"$temp_root/sync.err"; }
+# P-12 headers, P-15 unknown path.
+curl -sS -D "$temp_root/h404.out" -o /dev/null "$base/nowhere" >/dev/null
+grep -q '^HTTP/1.[01] 404' "$temp_root/h404.out" || fail 'unknown path is not 404'
+for header in 'Cache-Control: no-store' 'X-Content-Type-Options: nosniff' 'X-Frame-Options: DENY' 'Referrer-Policy: no-referrer' "Content-Security-Policy: default-src 'none'"; do
+  grep -Fqi "$header" "$temp_root/headers.out" && grep -Fqi "$header" "$temp_root/h404.out" || fail "security header missing: $header"
+done
+# P-14 oversized body.
+open_form
+ip=198.51.100.10
+big=$(head -c 20000 /dev/zero | tr '\0' 'a')
+[[ $(apply 'Big' big@example.com --data-urlencode "purpose=$big") == 413 ]] || fail 'oversized body is not 413'
+# P-23 field validation.
+[[ $(apply 'Bad' 'not-an-address') == 400 ]] || fail 'malformed mail accepted'
+[[ $(post /api/portal/apply --data-urlencode "csrf=$csrf" --data-urlencode "name=$(head -c 81 /dev/zero | tr '\0' 'n')" --data-urlencode 'email=long@example.com' --data-urlencode 'purpose=x' --data-urlencode 'consent=yes') == 400 ]] || fail 'name over 80 characters accepted'
+# P-24 per-mail limit (3 per hour) from different addresses.
+limited=0
+for n in 1 2 3 4; do ip=198.51.100.$((20 + n)); [[ $(apply 'Same' same@example.com) == 429 ]] && { limited=$n; break; }; done
+[[ $limited == 4 ]] || fail "per-mail limit applied at attempt ${limited} instead of 4"
+# P-29 code expiry and attempt limit.
+ip=198.51.100.30
+[[ $(apply 'Late' late@example.com) == 200 ]] || fail 'application for expiry'
+rid_late=$(request_id)
+sql "UPDATE requests SET code_expires = code_expires - 3600 WHERE id = '$rid_late'" >/dev/null
+[[ $(post /api/portal/verify --data-urlencode "csrf=$csrf" --data-urlencode "request=$rid_late" --data-urlencode "code=$(last_code)") == 200 ]] && grep -Fq 'code expired' "$temp_root/post.out" || fail 'expired code accepted'
+[[ $(sql "SELECT state FROM requests WHERE id = '$rid_late'") == expired ]] || fail 'expired request state'
+[[ $(apply 'Guess' guess@example.com) == 200 ]] || fail 'application for the attempt limit'
+rid_guess=$(request_id); good=$(last_code)
+for n in 1 2 3 4 5; do post /api/portal/verify --data-urlencode "csrf=$csrf" --data-urlencode "request=$rid_guess" --data-urlencode 'code=999999' >/dev/null; done
+[[ $good == 999999 ]] || { post /api/portal/verify --data-urlencode "csrf=$csrf" --data-urlencode "request=$rid_guess" --data-urlencode "code=$good" >/dev/null
+  [[ $(sql "SELECT state FROM requests WHERE id = '$rid_guess'") == expired ]] || fail 'correct code accepted after five wrong attempts'; }
+# P-27 verification mail failure: no request kept.
+ip=198.51.100.31
+before=$(sql "SELECT COUNT(*) FROM requests")
+touch "$state/smtp-fail"
+[[ $(apply 'NoMail' nomail@example.com) == 200 ]] && grep -Fq 'could not be sent' "$temp_root/post.out" || fail 'mail failure page'
+[[ $(sql "SELECT COUNT(*) FROM requests") == "$before" ]] || fail 'request kept after the verification mail failed'
+[[ -n $(sql "SELECT 1 FROM audit WHERE action = 'apply' AND result = 'mail-failed' LIMIT 1") ]] || fail 'mail failure not audited'
+rm -f "$state/smtp-fail"
+# P-31 administrator DM failure is retried by the sync; P-37 result mail failure keeps the decision.
+ip=198.51.100.32
+[[ $(apply 'Quiet' quiet@example.com) == 200 ]] || fail 'application for the DM retry'
+rid_quiet=$(request_id)
+touch "$state/mm-dm-fail"
+post /api/portal/verify --data-urlencode "csrf=$csrf" --data-urlencode "request=$rid_quiet" --data-urlencode "code=$(last_code)" >/dev/null
+[[ $(sql "SELECT state FROM requests WHERE id = '$rid_quiet'") == pending ]] || fail 'pending after the code (DM failing)'
+[[ $(sql "SELECT result FROM audit WHERE request_id = '$rid_quiet' AND action = 'notify-admins'") == failed ]] || fail 'DM failure not audited'
+rm -f "$state/mm-dm-fail"
+sync_once >/dev/null
+[[ $(sql "SELECT COUNT(*) FROM audit WHERE request_id = '$rid_quiet' AND action = 'notify-admins' AND result = 'sent'") == 1 ]] || fail 'failed administrator DM not retried by the sync'
+sync_once >/dev/null
+[[ $(sql "SELECT COUNT(*) FROM audit WHERE request_id = '$rid_quiet' AND action = 'notify-admins'") == 2 ]] || fail 'administrator DM sent again after success'
+touch "$state/smtp-fail"
+[[ $(decide "$admin" "$(context "$rid_quiet" approve)") == 200 ]] || fail 'approval while mail fails'
+rm -f "$state/smtp-fail"
+[[ $(sql "SELECT state FROM requests WHERE id = '$rid_quiet'") == approved ]] || fail 'decision lost when the result mail failed'
+[[ $(sql "SELECT result FROM audit WHERE request_id = '$rid_quiet' AND action = 'result-mail'") == failed:* ]] || fail 'result mail failure not audited'
+# P-44 gateway restart failure is reported to the administrators.
+quiet_user=$(printf 'w%.0s' {1..26})
+printf '{"applicant@example.com": "%s", "second@example.com": "%s", "quiet@example.com": "%s"}\n' "$signed" "$second_user" "$quiet_user" > "$state/signups.json"
+posts_before=$(grep -c '"/api/v4/posts"' "$state/http.log")
+[[ $(sync_once OAOS_PORTAL_RESTART_CMD=false) == 1 ]] || fail 'sync for the restart failure'
+[[ $(sql "SELECT result FROM audit WHERE action = 'gateway-restart' ORDER BY id DESC LIMIT 1") == failed ]] || fail 'restart failure not audited'
+(( $(grep -c '"/api/v4/posts"' "$state/http.log") > posts_before )) && tail -n 3 "$state/http.log" | grep -Fq 'hermes gateway restart' || fail 'administrators not told about the restart failure'
+# P-40/P-41 expiry and purge of unverified requests by the sync.
+ip=198.51.100.33
+[[ $(apply 'Ghost' ghost@example.com) == 200 ]] || fail 'application for the sync expiry'
+rid_ghost=$(request_id)
+sql "UPDATE requests SET code_expires = code_expires - 3600, created_at = created_at - 2 * 86400 WHERE id = '$rid_ghost'" >/dev/null
+sync_once >/dev/null
+sync_once >/dev/null
+[[ $(sql "SELECT state || '|' || COALESCE(email, '') || '|' || (purged_at IS NOT NULL) FROM requests WHERE id = '$rid_ghost'") == 'expired||1' ]] || fail 'unverified request not expired and purged by the sync'
+# P-06 callback secret missing or short.
+cp "$home/.hermes/.env" "$temp_root/env.keep"
+sed -i 's/^OAOS_PORTAL_CALLBACK_SECRET=.*/OAOS_PORTAL_CALLBACK_SECRET=short/' "$home/.hermes/.env"
+ip=198.51.100.34
+[[ $(apply 'NoSecret' nosecret@example.com) == 503 ]] || fail 'application accepted without a valid callback secret'
+cp "$temp_root/env.keep" "$home/.hermes/.env"; chmod 600 "$home/.hermes/.env"
+unset ip
+printf 'PASS: headers, 404, 413, field and per-mail limits, code expiry and attempts, mail failures, DM retry, restart failure notice, sync expiry, callback secret\n'
 
 # --- limits and switch ------------------------------------------------------------------------
 open_form
@@ -184,7 +288,7 @@ for n in 1 2 3 4 5 6 7; do [[ $(apply "R$n" "r$n@example.com") == 429 ]] && { li
 ((limited)) || fail 'per-IP rate limit not applied'
 printf 'OAOS_PORTAL_APPLY=off\n' >> "$home/.hermes/.env"
 curl -fsS "$base/apply" | grep -Fq 'Applications are closed' || fail 'apply=off still shows the form'
-[[ $(curl -fsS "$base/api/portal/health") == *'"apply": "off"'* ]] || fail 'health does not report apply=off'
+[[ $(json_field "$(curl -fsS "$base/api/portal/health")" apply) == off ]] || fail 'health does not report apply=off'
 sed -i '/^OAOS_PORTAL_APPLY=off$/d' "$home/.hermes/.env"
 for secret in "$mm_token" "$ol_token" "$mail_password" "$callback_secret"; do
   grep -Fq "$secret" "$temp_root/server.err" "$temp_root/sync.err" && fail 'a secret reached the service log'
@@ -204,7 +308,7 @@ python3 - "$temp_root/candidates.json" "$signed" <<'PY' || fail 'member candidat
 import json, sys
 doc = json.load(open(sys.argv[1]))
 emails = sorted(c["email"] for c in doc["candidates"])
-assert emails == ["applicant@example.com", "second@example.com"], emails
+assert emails == ["applicant@example.com", "quiet@example.com", "second@example.com"], emails
 first = [c for c in doc["candidates"] if c["email"] == "applicant@example.com"][0]
 assert first["project_user_id"] == sys.argv[2] and first["state"] == "invited" and first["role"] == "member"
 PY
@@ -272,7 +376,7 @@ run_stage > "$temp_root/stage1.out" 2>&1 || code=$?
 [[ $code == 3 ]] && grep -Fq -- '--stage ingress --recheck' "$temp_root/stage1.out" || fail 'portal stage did not ask for the ingress rerun on an old vhost'
 printf '# OAOS Project managed vhost\nlocation /api/portal/ {}\n' > "$sys_root/etc/nginx/sites-available/oaos-portal.conf"
 # The test starts the service itself (systemctl is mocked) on the stage port.
-env "${portal_env[@]}" HOME="$stage_home" HERMES_HOME="$stage_home/.hermes" OAOS_PORTAL_PORT="$stage_port" python3 -I "$server" 2>"$temp_root/stage-server.err" &
+env "${portal_env[@]}" HOME="$stage_home" HERMES_HOME="$stage_home/.hermes" OAOS_PORTAL_PORT="$stage_port" "${portal_cmd[@]}" 2>"$temp_root/stage-server.err" &
 pids+=($!)
 code=0
 run_stage > "$temp_root/stage2.out" 2>&1 || code=$?
@@ -298,4 +402,10 @@ printf '<html>hand-made</html>\n' > "$sys_root/var/www/oaos-portal/index.html"
 run_stage > "$temp_root/stage4.out" 2>&1 || fail 'portal stage with an operator page'
 grep -Fqx '<html>hand-made</html>' "$sys_root/var/www/oaos-portal/index.html" || fail 'an unmanaged page was replaced'
 grep -Fq "$mm_token" "$temp_root"/stage*.out && fail 'bot token printed by the portal stage'
+# P-03 the other implementation reads the same database.
+other=(python3 -I "$server")
+[[ $impl == python && -x ${OAOS_PORTAL_RUST_BIN:-} ]] && other=("$OAOS_PORTAL_RUST_BIN")
+count=$(sql "SELECT COUNT(*) FROM requests")
+env "${portal_env[@]}" "${other[@]}" --sync-once >/dev/null 2>>"$temp_root/sync.err" || fail 'the other implementation could not open the database'
+[[ $(sql "SELECT COUNT(*) FROM requests") == "$count" ]] || fail 'the other implementation changed the request count'
 printf 'PASS: portal stage — ingress prerequisite, secret/admins/team in the Hermes .env, user unit, site.md kept, unmanaged page kept\n'
