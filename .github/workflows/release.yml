@@ -1,0 +1,114 @@
+name: Release binaries
+
+# docs/spec/oaos-cli.md §11 (ADR 0003 R2 step 0).
+# - push of a tag v*: build every target, write SHA256SUMS and oaos-bin.lock, attest build
+#   provenance and attach them to a DRAFT release (a maintainer publishes it). Then a pull
+#   request copies the release's oaos-bin.lock to bootstrap/oaos-bin.lock; installers trust
+#   only the checksums committed there.
+# - workflow_dispatch: the same build as a dry run; the files stay as a workflow artifact.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, musl: true, packages: --workspace }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true, packages: --workspace }
+          - { os: macos-latest, target: aarch64-apple-darwin, packages: -p oaos }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, packages: -p oaos }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install musl tools
+        if: matrix.musl
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - name: Add target
+        run: rustup target add ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} ${{ matrix.packages }}
+      - name: Collect and smoke-run
+        run: |
+          out=target/${{ matrix.target }}/release
+          mkdir -p dist
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            "$out/oaos.exe" version --json
+            cp "$out/oaos.exe" "dist/oaos-${{ matrix.target }}.exe"
+          else
+            "$out/oaos" version --json
+            cp "$out/oaos" "dist/oaos-${{ matrix.target }}"
+          fi
+          if [[ -f $out/oaos-portal ]]; then
+            "$out/oaos-portal" --unknown 2>/dev/null && { echo 'oaos-portal accepted an unknown argument'; exit 1; }
+            cp "$out/oaos-portal" "dist/oaos-portal-${{ matrix.target }}"
+          fi
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.target }}
+          path: dist/
+          retention-days: 14
+
+  release:
+    name: Checksums, provenance and draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS and oaos-bin.lock
+        run: |
+          cd dist
+          chmod 755 oaos-* 2>/dev/null || true
+          sha256sum oaos-* | sort -k2 > SHA256SUMS
+          version=${GITHUB_REF_NAME}
+          [[ $GITHUB_REF_TYPE == tag ]] || version="dry-run-${GITHUB_SHA::7}"
+          { printf '# version %s\n' "$version"; cat SHA256SUMS; } > oaos-bin.lock
+          cat oaos-bin.lock
+      - name: Attest build provenance
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/oaos-*'
+      - name: Attach to a draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" oaos-* SHA256SUMS oaos-bin.lock --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" oaos-* SHA256SUMS oaos-bin.lock --draft --verify-tag --title "$TAG" \
+              --notes "Binaries for $TAG. Verify with SHA256SUMS or gh attestation verify. Copy oaos-bin.lock to bootstrap/oaos-bin.lock in a pull request." \
+              --repo "$GITHUB_REPOSITORY"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/
+          retention-days: 14

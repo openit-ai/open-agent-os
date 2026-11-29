@@ -158,3 +158,19 @@
 
 - 1~4는 읽기·쓰기 범위가 좁아 한 번에 하나씩 병합할 수 있다. 5는 Company 스모크 기대값을 함께 바꾸므로 따로 한다.
 - 0이 끝나기 전에는 W·M 사용자에게 바이너리를 줄 수 없다. 그 전까지 1~4는 L CI에서만 검증하고, Shell 구현을 대체 경로로 남긴다.
+
+## 11. 바이너리 공급 (R2 0단계, 2026-11-30)
+
+| ID | 동작 | 구현 | 시험 |
+|---|---|---|---|
+| B-01 | 태그 `v*`를 올리면 `release.yml`이 4개 대상(`x86_64`/`aarch64` Linux musl, macOS arm64, Windows x64)을 빌드한다. Linux는 `oaos-portal`도 포함하고, 빌드한 바이너리를 직접 실행해 본다 | 구현 | CI(수동 실행 시험) |
+| B-02 | `SHA256SUMS`는 Linux 한 곳에서 다시 계산한다(Windows `sha256sum`의 `*` 표기 차이를 없앰). 같은 내용에 `# version <태그>`를 붙인 `oaos-bin.lock`을 만든다 | 구현 | CI |
+| B-03 | 태그 릴리스에는 빌드 출처 증명(attestation)을 붙이고 **초안(draft)** 릴리스에 올린다. 공개는 사람이 한다 | 구현 | 첫 태그 때 |
+| B-04 | 설치기가 믿는 체크섬은 저장소에 커밋된 `bootstrap/oaos-bin.lock`뿐이다. 릴리스 서버의 파일은 이 값과 같을 때만 쓴다 | 구현(`oaos-bin.sh`) | 시험 |
+| B-05 | `oaos_bin_path NAME`: 캐시(`~/.oaos/bin/<태그>/`)가 lock과 맞으면 그대로 쓰고, 손상됐으면 다시 받는다 | 구현 | 시험 |
+| B-06 | 체크섬 불일치·https가 아닌 출처(시험 모드의 127.0.0.1 제외)는 **3 BLOCKED**로 멈추고 파일을 남기지 않는다 | 구현 | 시험 |
+| B-07 | lock 없음·대상 미고정·알 수 없는 도구·오프라인·내려받기 실패는 **4**를 돌려준다. 호출하는 쪽은 Shell 구현을 계속 쓴다 | 구현 | 시험 |
+| B-08 | `OAOS_BIN`으로 직접 지정한 실행 파일은 그대로 쓴다(개발·CI용). 실행 파일이 아니면 3 | 구현 | 시험 |
+
+- 시험 `bootstrap/tests/oaos-bin-smoke.sh`는 3-OS CI(Ubuntu·macOS·Windows Git Bash) 레인마다 돈다.
+- 릴리스 절차: 태그 → 초안 릴리스 확인(`SHA256SUMS`·`gh attestation verify`) → 공개 → 릴리스의 `oaos-bin.lock`을 `bootstrap/oaos-bin.lock`으로 옮기는 PR. lock이 들어오기 전까지 도우미는 4를 돌려주므로 동작은 지금과 같다.
