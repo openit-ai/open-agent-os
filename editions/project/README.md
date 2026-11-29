@@ -122,6 +122,8 @@ python3 "$OW" create --title "주간 노트" --collection <컬렉션 id> --text-
 - **승인 후 처리**: 봇이 팀 초대 메일을 보냅니다(Mattermost 메일 초대가 꺼져 있으면 팀 초대 링크를 결과 메일에 넣음). 에이전트 계정이 Outline에 멤버로 초대합니다(워크스페이스가 구성원 초대를 허용하지 않으면 승인 메시지에 관리자 할 일로 남김). 신청자는 초대 링크로 **직접** 가입합니다(봇은 사람 계정을 만들지 않음, G7·G8 원칙). 가입이 확인되면(봇 토큰의 `/users/email` 조회 — Mattermost "이메일 주소 표시"가 켜져 있어야 함) 포털이 사용자 ID를 `MATTERMOST_ALLOWED_USERS`에 더하고 게이트웨이를 한 번 재시작합니다. Hermes는 허용 목록을 시작 때만 읽기 때문에 재시작이 필요하며, 같은 주기(기본 60초)에 가입한 사람은 묶어서 한 번만 재시작합니다. `MATTERMOST_ALLOW_ALL_USERS`가 켜져 있으면(Hermes가 허용 목록보다 먼저 보는 설정) 허용 목록을 고치지 않고 재시작도 하지 않으며, 가입 확인만 기록합니다.
 - **기록·보존**: `~/oaos/portal/portal.db`(SQLite, 폴더 700·파일 600)에 신청·결정·감사(추가 전용 — 수정·삭제는 트리거가 거부, 메일 주소 미기록)를 남깁니다. 거절·만료 건의 개인정보는 30일(`OAOS_PORTAL_RETENTION_DAYS`) 뒤, 확인하지 않은 신청은 하루 뒤 지웁니다. 일일 백업은 SQLite 온라인 백업으로 `portal.db` 스냅샷을 담고, `restore.sh`가 복원합니다. Company로 올릴 때 `project-to-company.sh`가 승인 건을 `~/.config/oaos-company/member-candidates.json`(600)에 구성원 후보(`state=invited`)로 넘기며, G10 매핑은 관리자가 확정합니다.
 - **설정 값**: `OAOS_PORTAL_CALLBACK_SECRET`(설치기가 생성)·`OAOS_PORTAL_ADMINS`·`OAOS_PORTAL_TEAM_ID`(봇이 속한 팀이 하나면 자동, 여럿이면 `oaos-secret-set`으로 지정) 모두 Hermes `.env`에 있습니다. Mattermost 버튼 콜백은 `https://portal.<도메인>/api/portal/decide`로 들어오므로 Mattermost 서버가 자기 공인 주소에 접속할 수 있어야 합니다.
+- **관리자 알림 재시도**: 관리자 DM을 한 건도 보내지 못한 신청(Mattermost 일시 장애 등)은 동기화 때 다시 보냅니다(`OAOS_PORTAL_NOTIFY_RETRY_SECONDS`, 기본 600초 간격). 16 KiB를 넘는 요청 본문은 413으로 거부합니다.
+- **구현과 명세**: 동작 명세는 [`docs/spec/project-portal.md`](../../docs/spec/project-portal.md)입니다. 설치기는 지금 Python 구현(`portal/server.py`)을 설치합니다. 같은 명세 시험을 통과하는 Rust 구현(`crates/oaos-portal`, ADR 0003 R1)은 CI에서만 검증하며, 릴리스 바이너리 배포(R2)와 함께 설치 대상이 됩니다. 두 구현은 같은 `portal.db`를 씁니다.
 
 ### Outline 첫 관리자 로그인과 신원 제공자(IdP)
 

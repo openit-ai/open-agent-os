@@ -30,6 +30,24 @@ jobs:
         with:
           command: check
 
+  portal-smoke:
+    name: Portal smoke (Rust and Python, shared database)
+    needs: check
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Rust portal
+        run: cargo build --release --locked -p oaos-portal
+      # docs/spec/project-portal.md: both implementations pass the same smoke, and each
+      # reads the database the other wrote (P-03).
+      - name: Smoke with the Rust implementation
+        run: OAOS_PORTAL_IMPL=rust OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
+      - name: Smoke with the Python implementation (Rust reads its database)
+        run: OAOS_PORTAL_IMPL=python OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
+
   build:
     name: Build ${{ matrix.target }}
     needs: check
@@ -38,10 +56,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, musl: true }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          # oaos-portal is a Linux (Project server) service; other targets build the CLI only.
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, musl: true, packages: --workspace }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true, packages: --workspace }
+          - { os: macos-latest, target: aarch64-apple-darwin, packages: -p oaos }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, packages: -p oaos }
     defaults:
       run:
         shell: bash
@@ -53,7 +72,7 @@ jobs:
       - name: Add target
         run: rustup target add ${{ matrix.target }}
       - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }} -p oaos
+        run: cargo build --release --locked --target ${{ matrix.target }} ${{ matrix.packages }}
       - name: Smoke run and checksum
         run: |
           bin=target/${{ matrix.target }}/release/oaos
@@ -61,6 +80,11 @@ jobs:
           "$bin" version --json
           mkdir -p dist
           cp "$bin" "dist/oaos-${{ matrix.target }}$([[ "$RUNNER_OS" == Windows ]] && echo .exe)"
+          portal=target/${{ matrix.target }}/release/oaos-portal
+          if [[ -f $portal ]]; then
+            "$portal" --unknown 2>/dev/null && { echo 'oaos-portal accepted an unknown argument'; exit 1; }
+            cp "$portal" "dist/oaos-portal-${{ matrix.target }}"
+          fi
           cd dist
           if command -v sha256sum >/dev/null; then sha256sum oaos-* > SHA256SUMS-${{ matrix.target }}
           else shasum -a 256 oaos-* > SHA256SUMS-${{ matrix.target }}; fi

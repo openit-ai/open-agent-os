@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/oaos"]
+members = ["crates/oaos", "crates/oaos-portal"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.100"
 license = "Apache-2.0"
 repository = "https://github.com/openit-ai/open-agent-os"
 publish = false

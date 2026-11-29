@@ -64,7 +64,7 @@ OAOS는 현재 Shell 75개, Python 28개, SQL 39개 파일로 구현돼 있다(m
 - 툴체인: `rust-toolchain.toml`로 버전 고정(현재 1.100.1), 에디션 2024. 갱신은 PR로 한다.
 - 품질 검사(CI 필수): `cargo fmt --all --check` · `cargo clippy --all-targets --all-features --locked -- -D warnings` · `cargo test --all-features --locked` · `cargo deny check`.
 - `unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"`(workspace lint). 예외는 별도 ADR로만 연다.
-- 의존성: crates.io만, git 의존성 금지. 라이선스는 `deny.toml` 허용 목록(MIT·Apache-2.0·BSD·ISC·Zlib·Unicode-3.0)만. 새 크레이트는 PR에 이유를 적는다. `Cargo.lock`은 커밋한다.
+- 의존성: crates.io만, git 의존성 금지. 라이선스는 `deny.toml` 허용 목록(MIT·0BSD·Apache-2.0·BSD·ISC·Zlib·Unicode-3.0)만. 새 크레이트는 PR에 이유를 적는다. `Cargo.lock`은 커밋한다.
 - 배포 대상: `x86_64-unknown-linux-musl`·`aarch64-unknown-linux-musl`(정적 링크) · `aarch64-apple-darwin` · `x86_64-pc-windows-msvc`.
 - 에이전트가 읽을 수 있게: 상태를 바꾸는 명령은 `--dry-run`(바꿀 내용만 출력)과 `--json`을 갖춘다.
 - 종료 코드(제안, R2에서 모든 에디션에 적용): `0 PASS/verified` · `1 FAIL/오류` · `2 MANUAL(사람 확인 대기)` · `3 BLOCKED(게이트·선행 조건 차단)`. Personal·Project의 현재 의미는 그대로 두고, Company 검증기의 "확인 대기 3"만 2로 옮긴다. 옮기는 동안 Company 스크립트는 옛 코드를 함께 받아들인다.
