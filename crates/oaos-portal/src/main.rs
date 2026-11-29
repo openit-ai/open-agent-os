@@ -6,6 +6,7 @@
 //!
 //! Usage: `oaos-portal` (serve) · `oaos-portal --sync-once` · `oaos-portal --init`
 
+mod check;
 mod config;
 mod outbound;
 mod portal;
@@ -46,6 +47,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some("--init") => return Ok(()),
+        Some("--check") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            let code = check::run(
+                &portal,
+                rest.iter().any(|a| a == "--json"),
+                rest.iter().any(|a| a == "--smtp"),
+            );
+            std::process::exit(i32::from(code));
+        }
         Some(other) => return Err(format!("unknown argument: {other}").into()),
         None => {}
     }

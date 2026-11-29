@@ -282,6 +282,32 @@ cp "$temp_root/env.keep" "$home/.hermes/.env"; chmod 600 "$home/.hermes/.env"
 unset ip
 printf 'PASS: headers, 404, 413, field and per-mail limits, code expiry and attempts, mail failures, DM retry, restart failure notice, sync expiry, callback secret\n'
 
+# --- readiness check (spec §8) -----------------------------------------------------------------
+check() { env "${portal_env[@]}" OAOS_PORTAL_CALLBACK_URL="$base" "${portal_cmd[@]}" --check "$@" 2>>"$temp_root/sync.err"; }
+code=0; check --json --smtp > "$temp_root/check.json" || code=$?
+python3 - "$temp_root/check.json" <<'PY' || fail "readiness check on a ready portal (exit $code): $(cat "$temp_root/check.json")"
+import json, sys
+doc = json.load(open(sys.argv[1]))
+status = {c["id"]: c["status"] for c in doc["checks"]}
+want = {"callback-secret", "apply", "mattermost-bot", "team", "admins", "mattermost-email", "mail", "outline", "outline-invite", "callback-url"}
+assert set(status) == want, sorted(status)
+assert all(v == "PASS" for v in status.values()), status
+assert doc["result"] == "PASS"
+PY
+[[ $code == 0 ]] || fail "ready portal check exit $code"
+touch "$state/mm-bot-admin"
+code=0; check > "$temp_root/check.txt" || code=$?
+rm -f "$state/mm-bot-admin"
+[[ $code == 1 ]] && grep -Eq '^FAIL +mattermost-bot ' "$temp_root/check.txt" || fail "administrator bot not reported (exit $code)"
+cp "$home/.hermes/.env" "$temp_root/env.keep"
+sed -i '/^OAOS_MAIL_PASSWORD=/d; /^OAOS_PORTAL_TEAM_ID=/d; s/^OUTLINE_API_TOKEN=/OUTLINE_API_KEY=/' "$home/.hermes/.env"
+code=0; check > "$temp_root/check.txt" || code=$?
+cp "$temp_root/env.keep" "$home/.hermes/.env"; chmod 600 "$home/.hermes/.env"
+[[ $code == 3 ]] || fail "missing gates are not BLOCKED (exit $code)"
+for row in '^BLOCKED +mail .*OAOS_MAIL_PASSWORD' '^BLOCKED +team ' '^BLOCKED +outline .*OUTLINE_API_KEY'; do grep -Eq "$row" "$temp_root/check.txt" || fail "check output lacks $row"; done
+for secret in "$mm_token" "$ol_token" "$mail_password" "$callback_secret"; do grep -Fq "$secret" "$temp_root/check.json" "$temp_root/check.txt" && fail 'a secret reached the check output'; done
+printf 'PASS: readiness check — all gates PASS when ready, FAIL for an administrator bot, BLOCKED for missing G7/G8/G9 values, no secret printed\n'
+
 # --- limits and switch ------------------------------------------------------------------------
 open_form
 limited=0
