@@ -323,10 +323,12 @@ class Store:
 
 # --- outbound: HTTP APIs, mail, gateway ---------------------------------------------------
 
-def api(method, url, token, body=None, timeout=10):
+def api(method, url, token, body=None, timeout=10, headers=None):
     """Returns (status, parsed JSON or None). Network errors return (0, None)."""
     data = None if body is None else json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, method=method)
+    for name, value in (headers or {}).items():
+        request.add_header(name, value)
     request.add_header("Authorization", "Bearer " + token)
     request.add_header("Accept", "application/json")
     if data is not None:
@@ -360,7 +362,9 @@ class Outbound:
         token = self.config.env().get("OUTLINE_API_TOKEN", "")
         if not token:
             return 0, None
-        return api("POST", self.config.outline_api + "/api/" + path, token, body)
+        # Outline with FORCE_HTTPS=true refuses plain loopback requests (405) unless the proxy
+        # header says the original request was HTTPS, as nginx would (P-09).
+        return api("POST", self.config.outline_api + "/api/" + path, token, body, headers={"X-Forwarded-Proto": "https"})
 
     def send_mail(self, to, subject, text):
         env = self.config.env()

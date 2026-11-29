@@ -51,33 +51,39 @@ impl Outbound {
     }
 
     /// Returns (status, JSON body). Network errors return (0, None).
+    /// `extra` headers are added to every request (Outline needs `X-Forwarded-Proto`).
     fn api(
         &self,
         method: &str,
         url: &str,
         token: &str,
         body: Option<&Value>,
+        extra: &[(&str, &str)],
     ) -> (u16, Option<Value>) {
         let auth = format!("Bearer {token}");
-        let result = match (method, body) {
-            ("GET", _) => self
+        let result = if method == "GET" {
+            let mut request = self
                 .agent
                 .get(url)
                 .header("Authorization", &auth)
-                .header("Accept", "application/json")
-                .call(),
-            (_, Some(body)) => self
+                .header("Accept", "application/json");
+            for (name, value) in extra {
+                request = request.header(*name, *value);
+            }
+            request.call()
+        } else {
+            let mut request = self
                 .agent
                 .post(url)
                 .header("Authorization", &auth)
-                .header("Accept", "application/json")
-                .send_json(body),
-            (_, None) => self
-                .agent
-                .post(url)
-                .header("Authorization", &auth)
-                .header("Accept", "application/json")
-                .send_empty(),
+                .header("Accept", "application/json");
+            for (name, value) in extra {
+                request = request.header(*name, *value);
+            }
+            match body {
+                Some(body) => request.send_json(body),
+                None => request.send_empty(),
+            }
         };
         let Ok(mut response) = result else {
             return (0, None);
@@ -102,6 +108,7 @@ impl Outbound {
             &format!("{}/api/v4{path}", self.config.mm_api),
             &token,
             body,
+            &[],
         )
     }
 
@@ -110,11 +117,14 @@ impl Outbound {
         if token.is_empty() {
             return (0, None);
         }
+        // Outline with FORCE_HTTPS=true refuses plain loopback requests (405) unless the proxy
+        // header says the original request was HTTPS, as nginx would (P-09).
         self.api(
             "POST",
             &format!("{}/api/{path}", self.config.outline_api),
             &token,
             Some(body),
+            &[("X-Forwarded-Proto", "https")],
         )
     }
 
