@@ -13,14 +13,18 @@
 #       through platform_atomic_write (temp file -> owner-only protection -> rename)
 #       and reads the protection back with platform_secret_check (mode 600 and owner
 #       on Linux/macOS, protected NTFS ACL on Windows). Values with spaces, '#' or
-#       quotes are double-quoted the way Hermes itself writes .env lines.
+#       quotes are double-quoted the way Hermes itself writes .env lines. A value containing
+#       "${" is rejected: Hermes expands ${NAME} inside every .env value, quoted or not, so it
+#       could never read the value back unchanged.
 #       The value never reaches argv, the log, the state file or stdout.
 #       Exit: 0 stored; 1 invalid key/value or write error; 3 protection blocked.
 #
 #   oaos_hermes_env_file      prints the Hermes .env path.
 #   oaos_secret_present KEY   exit 0 when KEY has a non-empty assignment in the .env; prints nothing.
-#   oaos_env_get KEY          prints KEY's value from the .env (unquoted the way oaos_secret_set
-#                             writes it); exit 0 when set and non-empty, 1 otherwise.
+#   oaos_env_get KEY          prints KEY's value from the .env; exit 0 when set and non-empty,
+#                             1 otherwise. With a verified oaos binary (bootstrap/lib/oaos-bin.sh)
+#                             it reads with Hermes' own rules (python-dotenv: last definition wins,
+#                             comments, ${VAR}); without one the Shell reader below is used.
 #   oaos_gate_value KEY       non-secret gate value: the .env first, otherwise the same-named
 #                             process variable, which is then stored in the .env.
 #   oaos_secret_value KEY     secret gate value: the .env only; a same-named process variable is
@@ -46,24 +50,20 @@ oaos_hermes_env_file() {
 
 oaos_secret_valid_key() { [[ $1 =~ ^[A-Z][A-Z0-9_]*$ ]]; }
 
+# shellcheck source=bootstrap/lib/oaos-bin.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/oaos-bin.sh"
+
 # 0 when LINE assigns KEY (plain, `export KEY=` or `KEY = value`, as Hermes parses it).
 oaos_env_line_defines() {
   [[ $1 =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*= ]] && [[ ${BASH_REMATCH[2]} == "$2" ]]
 }
 
+# Same reading rules as oaos_env_get (Hermes: the last definition wins), so "present" and the
+# value a caller reads can never disagree.
 oaos_secret_present() {
-  local env_file line value
   oaos_secret_valid_key "$1" || return 1
-  env_file=$(oaos_hermes_env_file) || return 3
-  [[ -f $env_file ]] || return 1
-  while IFS= read -r line || [[ -n $line ]]; do
-    if oaos_env_line_defines "$line" "$1"; then
-      value=${line#*=}
-      value=${value//[[:space:]\"\']/}
-      [[ -n $value ]] && return 0
-    fi
-  done < "$env_file"
-  return 1
+  oaos_hermes_env_file >/dev/null || return 3
+  oaos_env_get "$1" >/dev/null
 }
 
 oaos_secret_set() {
@@ -90,6 +90,11 @@ oaos_secret_set() {
   if [[ $value == *$'\n'* || $value == *$'\r'* ]]; then
     value=''
     printf 'Value contains a line break; rejected and nothing was written.\n' >&2
+    return 1
+  fi
+  if [[ $value == *'${'* ]]; then
+    value=''
+    printf 'Value contains "${", which Hermes expands in .env values; rejected and nothing was written.\n' >&2
     return 1
   fi
   case $value in
@@ -127,6 +132,26 @@ oaos_secret_set() {
 }
 
 oaos_env_get() {
+  local key=$1 env_file bin native value
+  oaos_secret_valid_key "$key" || return 1
+  env_file=$(oaos_hermes_env_file) || return 1
+  [[ -f $env_file ]] || return 1
+  if bin=$(oaos_bin_path oaos 2>/dev/null); then
+    native=$env_file
+    if [[ ${OAOS_PLATFORM:-} == windows-gitbash ]]; then
+      native=$(platform_windows_convert_path to-native "$env_file") || native=$env_file
+    fi
+    value=$("$bin" env get "$key" --file "$native" 2>/dev/null) || return 1
+    [[ -n $value ]] || return 1
+    printf '%s' "$value"
+    return 0
+  fi
+  oaos_env_get_shell "$key"
+}
+
+# Shell reader used when no verified oaos binary is available. Matches Hermes for the lines
+# oaos_secret_set writes (last definition wins); it does not strip comments or expand ${VAR}.
+oaos_env_get_shell() {
   local key=$1 env_file line value found=''
   oaos_secret_valid_key "$key" || return 1
   env_file=$(oaos_hermes_env_file) || return 1
