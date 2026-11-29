@@ -42,6 +42,8 @@ MOCK_MM_TOKEN=$mm_token MOCK_OUTLINE_TOKEN=$ol_token MOCK_SMTP_USER=bot@example.
   python3 "$repo_root/bootstrap/tests/fixtures/portal_mocks.py" "$state" 2>"$temp_root/mocks.err" &
 pids+=($!)
 wait_file "$state/http.port" && wait_file "$state/smtp.port" || fail 'mock servers did not start'
+# P-09: Outline behaves as with FORCE_HTTPS=true behind a proxy for the whole run.
+touch "$state/outline-force-https"
 http_port=$(cat "$state/http.port")
 smtp_port=$(cat "$state/smtp.port")
 

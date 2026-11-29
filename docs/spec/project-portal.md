@@ -14,6 +14,7 @@
 | P-03 | SQLite 스키마(`meta`·`requests`·`decisions`·`audit`·`rate`)는 두 구현이 같다. 같은 `portal.db`를 이어 쓸 수 있어야 한다 | 전환 조건 | 구현 | 시험(두 구현이 서로의 DB를 읽음) |
 | P-04 | `audit`는 추가 전용이다(UPDATE·DELETE 거부 트리거). 감사 상세에 메일 주소를 넣지 않는다 | §2.4 | 구현 | 시험 |
 | P-05 | 비밀값(`MATTERMOST_TOKEN`·`OUTLINE_API_TOKEN`·`OAOS_MAIL_PASSWORD`·`OAOS_PORTAL_CALLBACK_SECRET`)은 쓸 때마다 Hermes `.env`에서 읽는다. 로그·응답에 내보내지 않는다 | §2.5 | 구현 | 시험 |
+| P-09 | Outline API 호출에 `X-Forwarded-Proto: https`를 붙인다. `FORCE_HTTPS=true`인 Outline은 루프백 평문 요청을 405로 거부한다(nginx 뒤라면 프록시가 붙이는 헤더) | 운영(KVM4 실측 2026-11-30) | 수정 | 시험(mock `outline-force-https`) |
 | P-08 | Hermes `.env`는 Hermes와 같은 규칙(python-dotenv 1.2, 같은 키는 마지막 줄, 공백·주석·`${VAR}` 확장)으로 읽는다. 쓸 때는 대상 키 한 줄만 바꾸고 나머지 문장은 그대로 둔다 | C-26·C-27(`docs/spec/oaos-cli.md`) | 수정(2026-11-29, 첫 줄을 읽던 결함) | 시험(`env-parser-diff.sh`) |
 | P-06 | `OAOS_PORTAL_CALLBACK_SECRET`이 없거나 32자 미만이면 신청·결정을 처리하지 않는다(503) | §2.5 | 구현 | 시험 |
 | P-07 | `--init`: DB만 만들고 끝낸다. `--sync-once`: 동기화 1회 후 처리 건수를 출력한다 | 운영 | 구현 | 시험(`--sync-once`) |

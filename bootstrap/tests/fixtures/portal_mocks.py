@@ -10,7 +10,9 @@ Writes STATE_DIR/http.port and STATE_DIR/smtp.port, then serves until killed.
 - Behaviour switches (files in STATE_DIR, read per request): mm-invite-off (team mail invite
   answers 403), outline-invite-off (users.invite answers 403), signups.json ({email: user_id}
   for /users/email lookups), mm-dm-fail (POST /posts answers 500), mm-bot-admin (the bot's
-  /users/me carries system_admin). Outline /api/auth.info answers for the agent account.
+  /users/me carries system_admin), outline-force-https (Outline answers 405 without
+  X-Forwarded-Proto: https, like FORCE_HTTPS=true behind nginx). Outline /api/auth.info
+  answers for the agent account.
 - SMTP: plain, AUTH PLAIN accepted for MOCK_SMTP_USER / MOCK_SMTP_PASSWORD; each message is
   written to STATE_DIR/mail/<n>.eml. With STATE_DIR/smtp-fail present every RCPT answers 550.
 """
@@ -58,6 +60,9 @@ class HTTP(http.server.BaseHTTPRequestHandler):
             log.write(json.dumps({"method": method, "path": self.path, "body": body}) + "\n")
         token = (self.headers.get("Authorization") or "").replace("Bearer ", "", 1)
         path = self.path
+        if path.startswith("/api/") and not path.startswith("/api/v4/") and flag("outline-force-https") and \
+                self.headers.get("X-Forwarded-Proto") != "https":
+            return self.reply(405, {"ok": False})
         if path.startswith("/api/auth.info"):
             if token != os.environ["MOCK_OUTLINE_TOKEN"]:
                 return self.reply(401, {"ok": False})
