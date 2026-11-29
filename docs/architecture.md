@@ -4,7 +4,7 @@
 > **관계**: 본 문서가 OAOS 제품 설계의 **단일 최종본**이다. 구 플랫폼(비공개 `open-agent-os-platform`, 아키텍처 v1.7.5·제품 0.1.10)은 Company 에디션 흡수 원천으로만 참조한다. 버전별 사본 파일을 두지 않고 변경 이력은 git과 아래 개정 이력으로 관리한다.
 > **목표**: Hermes Agent 설치 후 **저장소 URL 하나를 알려주면** README 설명부터 대부분의 설치, 최종 테스트까지 에이전트가 자동 진행 — 사용자는 **링크 확인·선택·최소 복사/붙여넣기**만 한다.
 > **입력**: 3-에디션 설계 요구(2026-09-25) · 구축 실측 가이드 2종(개인용·프로젝트용, 2026-09-22)
-> **버전**: v2.1.1 (2026-11-17) — 현행 최종본 · 개정 이력은 부록 D
+> **버전**: v2.3 (2026-11-29) — 현행 최종본 · 개정 이력은 부록 D
 > **수치 원칙**: 금액·제품명·경로·구성 값은 공식 출처로 검증해 기재(§0-1, 부록 C)
 
 ---
@@ -255,8 +255,10 @@ open-agent-os/
 │   ├── verify/                  # personal·project·company 최종 테스트
 │   ├── migrate/                 # personal-to-project · project-to-company
 │   └── tests/                   # 스모크(무DB + pg_virtualenv DB 스모크) · fixtures/(모의 Outline API) — CI 실행
-├── docs/                        # 최종본 설계 문서(버전 없는 파일명)
-└── .github/workflows/           # Personal 3-OS 매트릭스 · Company/Project 스모크
+├── crates/oaos/                 # Rust CLI `oaos`(ADR 0003 — R0 골격, R2에서 bootstrap/lib 공용 기능 이전)
+├── Cargo.toml · Cargo.lock · rust-toolchain.toml · deny.toml   # Rust workspace·툴체인 고정·의존성 정책
+├── docs/                        # 최종본 설계 문서(버전 없는 파일명) · adr/(설계 결정 기록)
+└── .github/workflows/           # Personal 3-OS 매트릭스 · Company/Project 스모크 · Rust(검사 + 4개 대상 빌드)
 ```
 
 - **구조 원칙**: 공개 저장소는 2026-09-25 리포 분리로 v2 표면만 남겼다. 구 플랫폼 코드는 비공개 `open-agent-os-platform`에 보존하고, Company는 필요한 부분만 `editions/company`로 선별 흡수한다(core/runtime 분해 계획은 폐기 — §8 #4).
@@ -326,6 +328,8 @@ open-agent-os/
 
 - 모든 판정은 **실측 명령 출력·리드백**으로만 한다(문서·구두 보고 금지).
 
+**구현 언어 전환(R 트랙, [ADR 0003](adr/0003-rust-language-transition.md), 2026-11-29 승인)**: 상시 서비스·공용 도구·비밀값/권한 코드를 Rust로 옮기면서 완성도를 높인다. 구성 요소마다 기능 명세 → 차이 감사 → 시험 보강 → 구현 → 측정 순서로 하고, 옛 동작을 그대로 옮기는 것을 목표로 삼지 않는다. R0 기반(완료) → R1 Project 포털 → R2 `oaos` CLI·종료 코드 통일(`0 PASS · 1 FAIL · 2 MANUAL · 3 BLOCKED`) → R3 Company(런타임 단일 진입점 O2·연동 왕복 O3·부하 하네스 O8 포함) → R4 옛 구현 제거. R 트랙도 D 트랙처럼 CI로 판정하며, 실설치 검증(V)과 섞어 표기하지 않는다.
+
 ## 8. 미결 결정 사항
 
 | # | 결정 | 선택지 | 비고 |
@@ -384,3 +388,4 @@ open-agent-os/
 | v2.1 | 2026-11-16 | Project 게이트·봇 계정 원칙·백업/복구·바인딩·무Docker 반영(PR #35) · Company 보안 강화 반영(§4.3 과금 승인·DB 수준 거버넌스, §6 역할 분리·보존·백업 — PR #34) · 게이트 규칙(숨김 입력·저장 후 검증·변수명 지정)·Personal 게이트 표·자동화 범위·실패/재개(에디션별 상태·verify 상시 실행·종료코드 0/2/1)·보안 표 현행화(PR #33 반영) · 최종본 단일 파일화(`docs/architecture.md`), 저장소 구조 현행화, 로드맵을 개발(D)·실설치 검증(V) 트랙으로 분리, 미결 결정 #4·#5 해소·#6·#7 추가 |
 | v2.1.1 | 2026-11-17 | Personal G5를 선택 설치 단계 `mail`로 구현(§2.4 G5 행: 주소 저장 = 선택, 미선택 `SKIP(not_selected)`, IMAP·SMTP 저장 후 검증, Himalaya 비밀번호 명령 · verify 20번 행) · 위키 로컬 bare 중계 `~/data/wiki.git` 구현(§2.5 — 시드·일일 백업 push, 중계 복원, verify 21번 행, Personal→Project 이전 시 중계 원격 제거) · Project `outline-wiki` 스킬 제공(§4.2 — G8 후 `team` 설치, verify "Outline skill" 행) · 메일 점검·`.env` 도우미를 `bootstrap/lib/mail.sh`·`secret.sh`로 공용화(§5.2) |
 | v2.2 | 2026-11-19 | Project 포털 구현([ADR 0002](adr/0002-project-portal-onboarding.md)): §2.4 G0 포트 8790·G6 포털 역할, §4.2 포털(소개·사용 안내·이용 신청·Mattermost 승인·허용 목록 갱신·감사·백업·Company 후보 이관) · 설치 단계 `portal`(`team` 뒤) |
+| v2.3 | 2026-11-29 | 구현 언어 전환 [ADR 0003](adr/0003-rust-language-transition.md) 승인 반영: §5.2 Rust workspace·`crates/oaos`·CI `rust.yml`, §7 R 트랙(완성도 우선 원칙·종료 코드 통일안) |

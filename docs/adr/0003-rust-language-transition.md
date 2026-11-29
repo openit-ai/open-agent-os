@@ -1,6 +1,6 @@
 # ADR 0003 — 구현 언어 전환: 상시 서비스·공용 도구를 Rust로(완성도 우선)
 
-- 상태: **제안(Proposed)** — 마스터 승인 대기. 승인되면 `docs/architecture.md` §5.2(저장소 구조)와 로드맵에 반영한다
+- 상태: **승인(Accepted)** — 2026-11-29 마스터 승인(PR #46 병합 지시, §4 종료 코드 통일안 포함). `docs/architecture.md` §5.2(저장소 구조)·§7(로드맵)에 반영했다
 - 날짜: 2026-11-29
 - 관련: `bootstrap/lib/*`, `bootstrap/verify/*`, `editions/project/portal/server.py`, `editions/company/app/*`, `.github/workflows/*`
 - 계기: 운영자의 개발 언어 기준 변경(2026-11-29) — 상시 실행 서비스·남이 설치하는 도구·비밀값/권한 코드는 Rust, AI·자동화·스킬 스크립트는 Python. OAOS 개편을 그 시범 과제로 지정
