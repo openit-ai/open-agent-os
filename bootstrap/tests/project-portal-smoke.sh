@@ -134,7 +134,8 @@ printf 'PASS: CSRF, honeypot, consent, 6-digit mail code, pending request and si
 context() { python3 -c 'import hashlib, hmac, json, sys; s, r, a = sys.argv[1:4]; print(json.dumps({"request_id": r, "action": a, "sig": hmac.new(s.encode(), ("decide:%s:%s" % (r, a)).encode(), hashlib.sha256).hexdigest()}))' "$callback_secret" "$1" "$2"; }
 decide() { curl -sS -o "$temp_root/decide.out" -w '%{http_code}' -H 'Content-Type: application/json' -X POST "$base/api/portal/decide" \
   --data "{\"user_id\":\"$1\",\"team_id\":\"$team\",\"context\":$2}"; }
-forged=$(context "$rid" approve | sed 's/"sig": "[0-9a-f]/"sig": "0/')
+# Change the first signature digit to a different one (a fixed "0" collides 1 time in 16).
+forged=$(context "$rid" approve | python3 -c 'import json, sys; c = json.load(sys.stdin); c["sig"] = ("1" if c["sig"][0] == "0" else "0") + c["sig"][1:]; print(json.dumps(c))')
 [[ $(decide "$admin" "$forged") == 403 ]] || fail 'forged signature accepted'
 [[ $(decide "$admin" "$(context "$rid" reject | sed 's/"action": "reject"/"action": "approve"/')") == 403 ]] || fail 'signature of another action accepted'
 [[ $(decide "$member" "$(context "$rid" approve)") == 200 ]] && grep -Fq 'Only a Project administrator' "$temp_root/decide.out" || fail 'non-admin decision not refused'
