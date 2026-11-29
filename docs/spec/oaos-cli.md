@@ -38,8 +38,8 @@
 | C-23 | 같은 키의 첫 줄을 바꾸고 뒤의 중복 줄은 지운다. 없으면 끝에 붙인다. 줄 판정은 `export KEY=`, 소문자 키, `KEY = 값`(등호 앞뒤 공백)도 같은 키로 본다 | `secret.sh:49-52, 100-113` | 구현 | 간접 |
 | C-24 | 쓰기는 `platform_atomic_write`(C-47) → `platform_secret_check`(C-46)로 보호 상태를 다시 읽는다. 실패하면 3. 드라이런이면 쓰지 않고 0 | `secret.sh:115-126` | 구현 | 시험(`platform-smoke.sh:208-220, 311-321`) |
 | C-25 | 값은 인자·로그·상태 파일·표준출력에 나가지 않는다. 안내 문구에는 키 이름만 쓴다 | `secret.sh:17, 126` | 구현 | 시험(`platform-smoke.sh:311-315`) |
-| C-26 | `oaos_env_get KEY`: 값을 읽어 따옴표를 푼다 | `secret.sh:129-150` | **기준 확정·포털 수정(2026-11-29)**: 정답은 Hermes가 쓰는 python-dotenv 1.2.2 규칙(같은 키는 **마지막 줄**, `override=True`)이다. 포털 Python·Rust는 첫 줄을 읽던 결함을 고쳐 공용 `crates/oaos-env`(Rust)·`server.py`(Python) 파서로 맞췄다. Shell `oaos_env_get`은 중복 키는 맞지만 주석·`${VAR}` 확장은 다르다 → 바이너리 배포(단계 0) 뒤 `oaos env get`으로 바꾼다 | 시험(`env-parser-diff.sh`, 포털·oaos-env) · Shell은 공백 |
-| C-27 | 읽는 쪽마다 줄 문법이 다르다 | `secret.sh:51`, `editions/project/portal/server.py`(`read_env`) | **기준 확정·포털 수정(2026-11-29)**: Hermes(python-dotenv)는 `KEY = 값`을 읽고, `export `·소문자 키·`'따옴표 키'`를 받으며, 따옴표 없는 값의 ` #주석`을 떼고, 모든 값에서 `${NAME}`·`${NAME:-기본값}`을 확장하고, 문법이 틀린 줄(`A="x" junk`, `=x`)은 통째로 버린다(Hermes 로더로 실측). 포털과 `oaos env`는 이 규칙으로 맞췄다. Shell은 단계 0 뒤 전환 | 시험(차등 623건) · Shell은 공백 |
+| C-26 | `oaos_env_get KEY`: 값을 읽어 따옴표를 푼다 | `secret.sh:129-150` | **기준 확정·포털 수정(2026-11-29)**: 정답은 Hermes가 쓰는 python-dotenv 1.2.2 규칙(같은 키는 **마지막 줄**, `override=True`)이다. 포털 Python·Rust는 첫 줄을 읽던 결함을 고쳐 공용 `crates/oaos-env`(Rust)·`server.py`(Python) 파서로 맞췄다. Shell `oaos_env_get`·`oaos_secret_present`는 검증된 `oaos` 바이너리가 있으면 `oaos env get`을 쓰고(2026-11-30), 없으면 Shell 판독기를 쓴다(중복 키는 맞지만 주석·`${VAR}` 확장은 다름) | 시험(`env-parser-diff.sh`: 포털·oaos-env·Shell 판독 29건) |
+| C-27 | 읽는 쪽마다 줄 문법이 다르다 | `secret.sh:51`, `editions/project/portal/server.py`(`read_env`) | **기준 확정·포털 수정(2026-11-29)**: Hermes(python-dotenv)는 `KEY = 값`을 읽고, `export `·소문자 키·`'따옴표 키'`를 받으며, 따옴표 없는 값의 ` #주석`을 떼고, 모든 값에서 `${NAME}`·`${NAME:-기본값}`을 확장하고, 문법이 틀린 줄(`A="x" junk`, `=x`)은 통째로 버린다(Hermes 로더로 실측). 포털·`oaos env`·Shell(바이너리 경로)은 이 규칙으로 맞췄다 | 시험(차등 623건) |
 | C-28 | `oaos_secret_present KEY`: 공백·따옴표를 뺀 값이 비어 있지 않으면 참. 아무것도 출력하지 않는다 | `secret.sh:54-67` | 구현 | 시험(`platform-smoke.sh`) |
 | C-29 | `oaos_gate_value KEY`(비밀 아닌 게이트 값): `.env`에 있으면 그 값, 없으면 같은 이름의 환경 변수를 읽어 `.env`에 저장한다 | `secret.sh:152-162` | 구현 | **공백**(직접) |
 | C-30 | `oaos_secret_value KEY`(비밀 게이트 값): `.env`만 읽는다. 같은 이름의 환경 변수가 있으면 경고하고 무시한다(명령행에서 왔을 가능성) | `secret.sh:164-171`, 설계 §2.3-2 | 구현 | **공백**(직접) |
@@ -174,3 +174,10 @@
 
 - 시험 `bootstrap/tests/oaos-bin-smoke.sh`는 3-OS CI(Ubuntu·macOS·Windows Git Bash) 레인마다 돈다.
 - 릴리스 절차: 태그 → 초안 릴리스 확인(`SHA256SUMS`·`gh attestation verify`) → 공개 → 릴리스의 `oaos-bin.lock`을 `bootstrap/oaos-bin.lock`으로 옮기는 PR. lock이 들어오기 전까지 도우미는 4를 돌려주므로 동작은 지금과 같다.
+
+## 12. R2 1단계 진행 (2026-11-30)
+
+- `oaos_env_get`·`oaos_secret_present`: 검증된 바이너리(`oaos_bin_path oaos`, §11)가 있으면 `oaos env get`으로 Hermes 규칙대로 읽는다. 없으면 Shell 판독기(`oaos_env_get_shell`)를 쓴다. Windows Git Bash에서는 바이너리에 Windows 경로를 넘긴다.
+- `oaos_secret_present`는 `oaos_env_get`과 같은 규칙을 쓴다. 이전에는 아무 줄이나 값이 있으면 "있음"이었는데, Hermes는 마지막 줄을 쓴다(`KEY=v` 다음 `KEY=`면 Hermes에게는 빈 값).
+- **결함 수정(C-22 관련)**: `oaos_secret_set`이 `${`가 든 값을 받아 썼다. Hermes는 따옴표 안에서도 `${NAME}`을 확장하므로 그 값을 그대로 읽을 수 없다. 이제 거부하고 아무것도 쓰지 않는다.
+- 시험: `env-parser-diff.sh`에 Shell 판독 29건(바이너리 경로)과 쓰기 왕복 300건(`${` 포함 132건 거부 확인)을 더했다. 기존 Linux 스모크 9종을 바이너리 경로와 Shell 경로 양쪽으로 통과했다.
