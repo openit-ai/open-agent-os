@@ -1,7 +1,7 @@
 //! Open Agent OS command-line tool.
 //!
-//! R0 skeleton (docs/adr/0003-rust-language-transition.md): only `version` and
-//! `help` exist. Shared bootstrap helpers move here in R2.
+//! Shared bootstrap helpers move here in R2 (docs/spec/oaos-cli.md). So far: `version`,
+//! `help` and the read-only `env get` / `env dump` (Hermes `.env` with Hermes' own rules).
 //!
 //! Exit codes follow the OAOS verify convention: 0 PASS, 2 MANUAL, 1 FAIL
 //! (usage errors are FAIL).
@@ -19,7 +19,18 @@ pub const EXIT_FAIL: i32 = 1;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
-    Version { json: bool },
+    Version {
+        json: bool,
+    },
+    /// Print one value of the Hermes `.env` (no newline handling: value then `\n`).
+    EnvGet {
+        key: String,
+        file: Option<String>,
+    },
+    /// Print every effective `.env` value as a JSON object (sorted keys).
+    EnvDump {
+        file: Option<String>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,8 +65,65 @@ where
             }
             Ok(Command::Version { json })
         }
+        Some("env") => parse_env(iter),
         Some(other) => Err(UsageError(format!("unknown command: {other}"))),
     }
+}
+
+fn parse_env<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
+    let sub = iter.next();
+    let mut file = None;
+    let mut positional = Vec::new();
+    let mut json = false;
+    while let Some(arg) = iter.next() {
+        match arg {
+            "--file" => {
+                file = Some(
+                    iter.next()
+                        .ok_or_else(|| UsageError("--file needs a path".into()))?
+                        .to_owned(),
+                );
+            }
+            "--json" => json = true,
+            other if other.starts_with("--") => {
+                return Err(UsageError(format!("unknown option for env: {other}")));
+            }
+            other => positional.push(other.to_owned()),
+        }
+    }
+    match (sub, positional.as_slice(), json) {
+        (Some("get"), [key], false) => Ok(Command::EnvGet {
+            key: key.clone(),
+            file,
+        }),
+        (Some("dump"), [], true) => Ok(Command::EnvDump { file }),
+        (Some("dump"), [], false) => Err(UsageError("env dump needs --json".into())),
+        _ => Err(UsageError(
+            "usage: oaos env get KEY [--file PATH] | oaos env dump --json [--file PATH]".into(),
+        )),
+    }
+}
+
+/// `--file`, else `$HERMES_HOME/.env`, else `~/.hermes/.env`.
+pub fn env_file(file: Option<&str>) -> std::path::PathBuf {
+    if let Some(file) = file {
+        return file.into();
+    }
+    match std::env::var("HERMES_HOME") {
+        Ok(home) if !home.is_empty() => std::path::Path::new(&home).join(".env"),
+        _ => std::path::Path::new(&std::env::var("HOME").unwrap_or_default()).join(".hermes/.env"),
+    }
+}
+
+/// JSON object of `values` with sorted keys.
+pub fn json_object(values: &std::collections::HashMap<String, String>) -> String {
+    let mut keys: Vec<&String> = values.keys().collect();
+    keys.sort();
+    let body: Vec<String> = keys
+        .iter()
+        .map(|k| format!("{}:{}", json_string(k), json_string(&values[*k])))
+        .collect();
+    format!("{{{}}}\n", body.join(","))
 }
 
 fn reject_extra<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<(), UsageError> {
@@ -71,6 +139,10 @@ pub fn help_text() -> String {
          \n\
          Usage:\n  \
          {NAME} version [--json]   Print the tool version (read-only)\n  \
+         {NAME} env get KEY        Print one Hermes .env value, read with Hermes' rules (read-only;\n  \
+                                   prints a secret — capture it, never log it). --file PATH overrides\n  \
+                                   $HERMES_HOME/.env. Missing key: exit 1, nothing printed\n  \
+         {NAME} env dump --json    Every effective .env value as JSON (read-only; for tests)\n  \
          {NAME} help               Print this help (read-only)\n\
          \n\
          No command changes files or services yet. State-changing commands added\n\
@@ -142,6 +214,32 @@ mod tests {
         assert!(parse(["install"]).is_err());
         assert!(parse(["version", "--yaml"]).is_err());
         assert!(parse(["--help", "extra"]).is_err());
+    }
+
+    #[test]
+    fn env_forms() {
+        assert_eq!(
+            parse(["env", "get", "A"]),
+            Ok(Command::EnvGet {
+                key: "A".into(),
+                file: None
+            })
+        );
+        assert_eq!(
+            parse(["env", "get", "A", "--file", "/x"]),
+            Ok(Command::EnvGet {
+                key: "A".into(),
+                file: Some("/x".into())
+            })
+        );
+        assert_eq!(
+            parse(["env", "dump", "--json"]),
+            Ok(Command::EnvDump { file: None })
+        );
+        assert!(parse(["env", "dump"]).is_err());
+        assert!(parse(["env", "get"]).is_err());
+        assert!(parse(["env", "get", "A", "B"]).is_err());
+        assert!(parse(["env", "set", "A"]).is_err());
     }
 
     #[test]

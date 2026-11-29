@@ -7,7 +7,6 @@
 //! Usage: `oaos-portal` (serve) · `oaos-portal --sync-once` · `oaos-portal --init`
 
 mod config;
-mod env;
 mod outbound;
 mod portal;
 mod store;

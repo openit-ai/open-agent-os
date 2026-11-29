@@ -1,0 +1,160 @@
+# 기능 명세 — 공용 도구와 verify 판정 (`oaos` CLI 이전 대상)
+
+- 근거: [ADR 0003](../adr/0003-rust-language-transition.md) R2(공용 도구·verify 판정을 Rust CLI `oaos`로, 종료 코드 통일), `docs/architecture.md` §2.3~§2.6·§3, `docs/personal-cross-platform.md` §1~§3
+- 대상(현재 구현): `bootstrap/lib/common.sh`·`platform.sh`·`secret.sh`·`mail.sh`, `bootstrap/bin/oaos-secret-set`, `bootstrap/verify/personal-verify.sh`·`project-verify.sh`, `bootstrap/verify/company-verify.sh`(판정·종료 코드만)
+- 기준 커밋: `fdf23ce`(R1 브랜치). 줄 번호는 이 커밋 기준이다
+- 제외: 각 에디션 설치 단계의 본문(`editions/*/install.sh`의 `do_*`), Company 단계별 read-back SQL, 포털(`docs/spec/project-portal.md`)
+- 상태 표기: **구현** = 동작함 · **결함** = 직접 확인한 오동작·불일치 · **시험** = 스모크가 직접 검사함 · **간접** = 다른 시험을 거쳐서만 실행됨 · **공백** = 검사하지 않음 · **추측** = 확인하지 못한 추정
+- OS 표기: L = Ubuntu(Linux) · M = macOS(Apple Silicon) · W = Windows 11 Git Bash
+
+## 1. 설치 상태 파일(체크포인트)
+
+| ID | 동작 | 근거 | 구현 | 시험 |
+|---|---|---|---|---|
+| C-01 | 경로는 `~/.oaos-install/state.json`(`OAOS_STATE_FILE`로 변경 가능). Company는 `~/.oaos-install/company-state.json` | `common.sh:5`, `company-verify.sh:36` | 구현 | 시험(`platform-smoke.sh:323-345`) |
+| C-02 | 형식: `{edition, updated_at, editions:{<edition>:{updated_at, stages}}, stages}`. 최상위 `stages`는 마지막에 쓴 에디션의 사본이다. 읽을 때는 `edition`이 자기 것일 때만 최상위 `stages`를 쓰고, 아니면 `editions[<edition>].stages`를 쓴다. 쓸 때는 최상위 사본을 먼저 이전 에디션 칸에 접어 넣는다 | `common.sh:60-98, 146-154` | 구현 | 시험(`platform-smoke.sh:339`) |
+| C-03 | 단계 값: `pending`·`done`·`applied`·`verified`·`SKIP`·`blocked`·`failed`. `stage_done`은 `c01`~`c17`이면 `verified`, 나머지는 `done`일 때만 참이다 | `common.sh:100-105, 130` | 구현 | 시험(`platform-smoke.sh:323-331`) |
+| C-04 | 쓰기 검증: 에디션 이름 `[a-z]+`, 선언된 단계(`OAOS_STAGES`)만 허용, 드라이런 중 쓰기 금지, Personal 필수 단계는 `SKIP` 금지, `SKIP`에는 사유가 필요하다 | `common.sh:123-137` | 구현 | 시험(`platform-smoke.sh:329-330`) |
+| C-05 | 원자적 쓰기: 같은 디렉터리에 임시 파일 → 600(W는 ACL) → 내용 작성 → `mv`. W는 이동 뒤 보호를 다시 읽는다 | `common.sh:138-188` | 구현 | 간접. 쓰기 실패 때 원본이 남는지는 **공백** |
+| C-06 | 병합 로직을 `jq` 판과 Python 판 두 벌로 구현한다. `jq`가 있으면 `jq`를 쓴다 | `common.sh:145-183` | 구현 | **공백**: 두 판의 결과가 같은지 검사하지 않는다. CI 러너에는 `jq`가 있어 Python 판은 CI에서 돌지 않는다(추측: 러너 이미지 목록 미확인) |
+| C-07 | `state_valid`: JSON이 아니면 실패. 단, `jq`도 Python도 없으면 검사하지 않고 0(유효)을 돌려준다 | `common.sh:107-121` | **결함(경미)**: 판정할 수 없는 상태를 유효로 처리한다(`common.sh:120`). 그 경우 `stage_status`도 Python을 찾다 실패하므로 피해는 제한적이다 | 시험(정상 경로만, `personal-verify-smoke.sh:303`) |
+
+## 2. 로그와 마스킹
+
+| ID | 동작 | 근거 | 구현 | 시험 |
+|---|---|---|---|---|
+| C-10 | 로그 파일 `~/.oaos/logs/<OAOS_LOG_NAME>-YYYYMMDD.log`(기본 `install`, Company는 `company`), 600. W는 ACL로 보호하고, 실패하면 BLOCKED(3). 드라이런이거나 `OAOS_NO_LOG_FILE=1`이면 화면에만 쓴다 | `common.sh:6, 18-33`, `company-verify.sh:8` | 구현 | **공백**: 로그 파일 권한·드라이런 분기를 직접 검사하지 않는다 |
+| C-11 | 모든 로그 줄을 마스킹한다: `sk-`·`ghp_`·`nous_`·`AIza`·`xoxb-`·`AKIA`·`vck_` 접두 토큰, Telegram 봇 토큰 형식, `Bearer …`, `key/token/secret/password = 값` | `common.sh:8-16` | 구현 | 간접(Company 스모크 `company-smoke.sh`·`company-c05-smoke.sh`·`company-c10-smoke.sh`) |
+| C-12 | verify의 비밀값 탐지 패턴은 C-11과 "맞춰 둔다"고 주석으로만 약속한다. 같은 목록이 `common.sh`, `personal-verify.sh:176-181`, `project-verify.sh`의 탐지 코드, 하네스·config 검사(`personal-verify.sh:160, 214`)에 따로 있다 | `common.sh:9`, `personal-verify.sh:168` | 구현 | **공백**: 목록끼리 같은지 검사하지 않는다. 한쪽만 고치면 어긋난다 |
+| C-13 | `info`·`warn`·`die`: `die`는 ERROR 줄을 남기고 종료 코드 1로 끝낸다 | `common.sh:34-36` | 구현 | 간접 |
+
+## 3. 비밀값과 Hermes `.env`
+
+| ID | 동작 | 근거 | 구현 | 시험 |
+|---|---|---|---|---|
+| C-20 | 키 이름은 `^[A-Z][A-Z0-9_]*$` | `secret.sh:47` | 구현 | 시험(`platform-smoke.sh:318`) |
+| C-21 | 입력: 터미널이면 stderr에 안내하고 화면에 보이지 않게 읽는다(`read -rs`). 아니면 표준입력 전체를 읽고 끝의 줄바꿈 하나(`\n`, `\r`)만 뗀다. 빈 값과 줄바꿈이 남은 값은 거부한다. 값은 명령행 인자로 받지 않는다 | `secret.sh:76-94`, 설계 §2.3-2 | 구현 | 표준입력 경로 시험(`platform-smoke.sh:316-317`). 터미널 숨김 입력은 **공백**(자동 시험 어려움) |
+| C-22 | 공백·`#`·따옴표가 있는 값은 큰따옴표로 감싸고 `\`와 `"`를 이스케이프한다. `oaos_env_get`이 같은 규칙으로 되돌린다 | `secret.sh:95-98, 139-142` | 구현(왕복 7가지 직접 확인: 역슬래시·따옴표 조합 모두 일치) | 공백 있는 값 1건만 시험(`platform-smoke.sh:311`). 역슬래시·따옴표 왕복은 **공백** |
+| C-23 | 같은 키의 첫 줄을 바꾸고 뒤의 중복 줄은 지운다. 없으면 끝에 붙인다. 줄 판정은 `export KEY=`, 소문자 키, `KEY = 값`(등호 앞뒤 공백)도 같은 키로 본다 | `secret.sh:49-52, 100-113` | 구현 | 간접 |
+| C-24 | 쓰기는 `platform_atomic_write`(C-47) → `platform_secret_check`(C-46)로 보호 상태를 다시 읽는다. 실패하면 3. 드라이런이면 쓰지 않고 0 | `secret.sh:115-126` | 구현 | 시험(`platform-smoke.sh:208-220, 311-321`) |
+| C-25 | 값은 인자·로그·상태 파일·표준출력에 나가지 않는다. 안내 문구에는 키 이름만 쓴다 | `secret.sh:17, 126` | 구현 | 시험(`platform-smoke.sh:311-315`) |
+| C-26 | `oaos_env_get KEY`: 값을 읽어 따옴표를 푼다 | `secret.sh:129-150` | **기준 확정·포털 수정(2026-11-29)**: 정답은 Hermes가 쓰는 python-dotenv 1.2.2 규칙(같은 키는 **마지막 줄**, `override=True`)이다. 포털 Python·Rust는 첫 줄을 읽던 결함을 고쳐 공용 `crates/oaos-env`(Rust)·`server.py`(Python) 파서로 맞췄다. Shell `oaos_env_get`은 중복 키는 맞지만 주석·`${VAR}` 확장은 다르다 → 바이너리 배포(단계 0) 뒤 `oaos env get`으로 바꾼다 | 시험(`env-parser-diff.sh`, 포털·oaos-env) · Shell은 공백 |
+| C-27 | 읽는 쪽마다 줄 문법이 다르다 | `secret.sh:51`, `editions/project/portal/server.py`(`read_env`) | **기준 확정·포털 수정(2026-11-29)**: Hermes(python-dotenv)는 `KEY = 값`을 읽고, `export `·소문자 키·`'따옴표 키'`를 받으며, 따옴표 없는 값의 ` #주석`을 떼고, 모든 값에서 `${NAME}`·`${NAME:-기본값}`을 확장하고, 문법이 틀린 줄(`A="x" junk`, `=x`)은 통째로 버린다(Hermes 로더로 실측). 포털과 `oaos env`는 이 규칙으로 맞췄다. Shell은 단계 0 뒤 전환 | 시험(차등 623건) · Shell은 공백 |
+| C-28 | `oaos_secret_present KEY`: 공백·따옴표를 뺀 값이 비어 있지 않으면 참. 아무것도 출력하지 않는다 | `secret.sh:54-67` | 구현 | 시험(`platform-smoke.sh`) |
+| C-29 | `oaos_gate_value KEY`(비밀 아닌 게이트 값): `.env`에 있으면 그 값, 없으면 같은 이름의 환경 변수를 읽어 `.env`에 저장한다 | `secret.sh:152-162` | 구현 | **공백**(직접) |
+| C-30 | `oaos_secret_value KEY`(비밀 게이트 값): `.env`만 읽는다. 같은 이름의 환경 변수가 있으면 경고하고 무시한다(명령행에서 왔을 가능성) | `secret.sh:164-171`, 설계 §2.3-2 | 구현 | **공백**(직접) |
+| C-31 | `oaos_env_put KEY VALUE`(비밀 아닌 값): 표준입력으로 넘겨 저장하고, 값이 같으면 건너뛴다. 드라이런이면 하지 않는다 | `secret.sh:173-177` | 구현 | **공백**(직접) |
+| C-32 | 명령 `bootstrap/bin/oaos-secret-set KEY`: 인자 1개만, `--help`, `HOME` 필수, OS 판별 후 C-21~C-25. 종료 0 저장 · 1 잘못된 키·값 · 3 보호 실패 | `oaos-secret-set:1-28` | 구현 | 시험(`platform-smoke.sh:319`, `install-smoke.sh`, `personal-mail-smoke.sh`) |
+
+## 4. 플랫폼 경계
+
+| ID | 동작 | OS별 차이 | 근거 | 구현 | 시험 |
+|---|---|---|---|---|---|
+| C-40 | OS 판별: `uname -s`로 레인을 정하고 `OAOS_PLATFORM`을 내보낸다. `OAOS_TEST_PLATFORM`은 `OAOS_TEST_MODE=1`일 때만 받는다 | L `linux` · M `macos`(Apple Silicon만, 아니면 3) · W `windows-gitbash`(진짜 Bash만) · 그 밖 3 | `platform.sh:17-43` | 구현 | 시험(`platform-smoke.sh:52, 71`) |
+| C-41 | CPU: `x86_64`·`arm64`만, 그 밖 3 | 공통 | `platform.sh:9-15` | 구현 | 간접 |
+| C-42 | 공개 함수는 레인별 구현으로 넘긴다. 레인이 없으면 BLOCKED(3). Linux 구현은 레인이 맞는지 다시 확인한다 | 공통 | `platform.sh:669-708` | 구현 | 간접 |
+| C-43 | 경로 표: `state`·`logs`·`backups`·`cache`·`wiki`·`relay`·`himalaya`·`scripts`·`bin` | W의 `himalaya`는 4(직접 설정 안내) | `platform.sh:71-85, 311-324, 422-436` | 구현 | 시험(`platform-smoke.sh`, `personal-mail-smoke.sh`) |
+| C-44 | Hermes 홈 | L·M `HERMES_HOME` 또는 `~/.hermes` · W `HERMES_HOME` 또는 `%LOCALAPPDATA%\hermes`(POSIX 경로로 변환) | `platform.sh:69, 309, 413-420` | 구현 | 시험(`platform-smoke.sh`) |
+| C-45 | 비밀 파일 보호 | L `chmod 600` · M `chmod 600` 후 다시 읽음 · W 상속 끊고 본인·SYSTEM·Administrators만 허용(`icacls`) 후 다시 읽음 | `platform.sh:169-173, 360-363, 468-476` | 구현 | 시험(`platform-smoke.sh:125, 208`) |
+| C-46 | 비밀 파일 확인 | L 파일·소유자·600, 상위 디렉터리가 그룹·기타 쓰기 불가 · M 파일·600·소유 UID, 상위 디렉터리 실행 권한만 · W NTFS, 소유 SID, 보호된 ACL, 허용 SID만 | `platform.sh:174-183, 364-368, 477-499` | **결함**: M은 상위 디렉터리 쓰기 권한을 보지 않는다(L `platform.sh:181-182`와 다름). 상위 디렉터리를 남이 쓸 수 있으면 파일을 바꿔치기할 수 있다 | L 상위 디렉터리 시험(`platform-smoke.sh:302`). M 상위 디렉터리는 **공백** |
+| C-47 | 원자적 쓰기(표준입력 → 파일) | L 실패 시 1, 이동 뒤 다시 읽지 않음 · M·W 이동 뒤 C-46으로 다시 읽고 실패 시 3 | `platform.sh:185-193, 547-554` | **결함(경미)**: 같은 실패의 종료 코드가 레인마다 다르다(L 1, M·W 3). 지금 호출하는 쪽(`secret.sh:115`)은 모두 3으로 바꿔 처리한다 | 시험(`platform-smoke.sh:284, 299-300`) |
+| C-48 | SHA-256 | L `sha256sum` · M `shasum -a 256` · W `sha256sum` → `shasum` → `certutil` | `platform.sh:184, 369, 500-517` | 구현 | 시험(`platform-smoke.sh`) |
+| C-49 | Python 찾기 | W `python3`·`python`·Hermes venv · 그 밖 `python3`. 없으면 3 | `platform.sh:269-292`, `common.sh:50-58` | 구현 | 시험(`platform-smoke.sh`) |
+| C-50 | 경로 변환 | W만 `cygpath`. 없으면 3 | `platform.sh:259-267`, `common.sh:41-48` | 구현 | 간접 |
+| C-51 | TCP 리스너 목록과 루프백 판정(`127.*`·`[::1]`·`::1`·`localhost`) | L `ss` · M `lsof` · W `netstat`. 도구가 없으면 3 | `platform.sh:643-667` | 구현 | 시험(`personal-verify-smoke.sh:152-159`) |
+| C-52 | 게이트웨이 상태·등록·자동 시작 | L systemd user + linger · M launchd(진단만) · W 예약 작업 ONLOGON 또는 시작프로그램 | `platform.sh:195-230, 371-391, 519-545` | 구현 | 일부 시험(`platform-smoke.sh`), 상태 문구 판정은 간접 |
+| C-53 | 게이트웨이 watchdog(OS 타이머) | L systemd user timer(5분) · M launchd agent(300초) · W 없음(확인 시 4) | `platform.sh:587-641` | 구현 | 시험(`personal-verify-smoke.sh:23, 132, 282`, `platform-smoke.sh:275`) |
+| C-54 | 호스트 자원 읽기: 메모리·스왑·디스크·시간대 | L `/proc`·`df`·`timedatectl` · M `sysctl`·`df` · W PowerShell CIM·`df` | `platform.sh:116-119, 331-352, 447-460` | 구현 | 시험(모의, `platform-smoke.sh:137, 237`) |
+| C-55 | 호스트 변경: 스왑 파일·절전 정책·시간대·패키지 설치 | L 실제 변경(`run_root`) · M·W 안내 또는 BLOCKED | `platform.sh:99-166, 353-358, 437-466` | 구현 | 드라이런만 시험(`platform-smoke.sh:284-295`). 스왑·패키지 실제 경로는 **공백** |
+| C-56 | 모델 응답 확인: `hermes chat -q "Reply with exactly: OK"`, 30초, 응답에 `OK` | 공통(Python 사용) | `platform.sh:232-244, 555-568` | 구현 | 시험(모의, `personal-verify-smoke.sh`) |
+| C-57 | verify 백업 정리: `hermes-verify-*.zip` 최신 2개만 남김 | 공통(Python 사용) | `platform.sh:246-257, 569-581` | 구현 | 시험(`platform-smoke.sh:364`) |
+| C-58 | 관리자 권한 실행: 드라이런이면 기록만, root면 직접, `sudo -n`이 되면 그것으로, 아니면 3 | L 위주 | `common.sh:191-200` | 구현 | **공백**(직접) |
+| C-59 | 저장소 출처 확인: origin이 공식 저장소(https·`git@`·`ssh://` 세 형식)면 0, `OAOS_ALLOW_FORK=1`이면 경고 후 0, 아니면 3 | 공통 | `common.sh:215-242`, 설계 §6 | 구현 | 시험(`install-smoke.sh:246-251`) |
+| C-60 | 드라이런 계약: 바꾸는 함수는 `OAOS_DRY_RUN=1`이면 "Would …"만 기록하고 바꾸지 않는다 | 공통 | `platform.sh` 각 변경 함수 | 구현 | 시험(`platform-smoke.sh:67-71, 284-295`) |
+
+## 5. 외부 확인
+
+| ID | 동작 | 근거 | 구현 | 시험 |
+|---|---|---|---|---|
+| C-70 | Telegram `getMe`: 토큰을 인자로 넘기지 않고 curl 설정을 표준입력으로 준다. https만, 15초. 결과는 `valid`·`HTTP <코드>`·`rejected`·`network error` | `common.sh:244-254` | 구현 | 시험(`install-smoke.sh:217-229`) |
+| C-71 | Telegram 허용 목록은 쉼표로 구분한 숫자 ID(공백 무시) | `common.sh:255-256` | 구현 | 시험(`install-smoke.sh`, G3) |
+| C-72 | 메일 값 검사: 주소·호스트·앱 비밀번호 형식, Gmail 기본 호스트 | `mail.sh:18-29` | 구현. 주소 규칙이 포털과 다르다(포털은 `%` 허용·길이 제한, 여기는 없음). 같은 주소가 한쪽에서만 통과할 수 있다 | 간접(`personal-mail-smoke.sh`) |
+| C-73 | 메일 로그인: 비밀번호는 Python 표준입력으로만. IMAP 993(TLS)·SMTP 587(STARTTLS), `OAOS_MAIL_TIMEOUT`(기본 15초). 결과 `login succeeded`·`login rejected`·`connection failed`. 평문 포트는 시험 모드에서만 | `mail.sh:31-68` | 구현 | 시험(`personal-mail-smoke.sh`) |
+| C-74 | Himalaya: 1.x만 관리하고, 계정 확인은 30초 안에 목록 조회(출력은 버림) | `mail.sh:70-92` | 구현 | 시험(`personal-mail-smoke.sh:190-208`) |
+
+## 6. verify 판정
+
+| ID | 동작 | 근거 | 구현 | 시험 |
+|---|---|---|---|---|
+| C-80 | 점검마다 (이름, 결과 `PASS`·`FAIL`·`MANUAL`·`SKIP`, 근거)를 기록한다. 근거 문구에 비밀값을 넣지 않는다 | `personal-verify.sh:48-55`, `project-verify.sh:62-69` | 구현 | 시험(`personal-verify-smoke.sh:92-118`) |
+| C-81 | `MANUAL`은 소유자가 `--confirm 항목`으로 확인했다고 기록할 때만 `PASS`("Owner confirmed: …")가 된다. 항목 목록은 에디션별로 고정이다(Personal 4개, Project 8개) | `personal-verify.sh:34-38, 52-55`, `project-verify.sh:19, 47-51` | 구현 | 시험(`personal-verify-smoke.sh:120-126`, `personal-mail-smoke.sh:206-207`) |
+| C-82 | `--offline`: 밖으로 나가는 점검(모델·getMe·DNS·HTTPS·메일)은 `SKIP` | 같은 파일 | 구현 | 시험(`personal-mail-smoke.sh:161-162`) |
+| C-83 | 판정: `FAIL`이 하나라도 있으면 1, 아니고 `MANUAL`이 있으면 2, 모두 `PASS`(`SKIP` 허용)면 0, 실행할 수 없으면(OS 판별·경로 실패) 3 | `personal-verify.sh:26-27, 407-409`, `project-verify.sh:39-40, 472-474` | 구현 | 시험(`personal-verify-smoke.sh:92-136`) |
+| C-84 | `--json`: `{"checks":[{number, check, status, evidence}], "summary":{PASS, FAIL, MANUAL, SKIP}}`. Personal은 Python이 없으면 표로 바꾸고 stderr에 알린다. Project는 Python을 전제로 한다 | `personal-verify.sh:381-396`, `project-verify.sh:451-461` | 구현 | 시험(Personal) |
+| C-85 | 표 출력과 "MANUAL pending" 안내 줄 | `personal-verify.sh:397-406` | 구현 | 간접 |
+| C-86 | 판정 엔진(기록·확인·집계·JSON·종료 코드, 약 40줄)과 공통 점검(doctor·모델·비밀값 탐지 등)이 Personal과 Project 파일에 따로 복사돼 있다. Personal 점검 21개, Project는 `record` 호출 104곳 | `personal-verify.sh:48-55, 376-409`, `project-verify.sh:62-69, 445-474` | 구현 | **공백(구조)**: 두 사본이 같은지 검사하지 않는다 |
+| C-87 | 설치기의 verify 결과 반영: 0 → `verified`, 2 → `applied`, 3 → `blocked`, 그 밖 → `failed`(1). 설치기 최종 종료 코드는 1 > 3 > 2 > 0 순서로 가장 심각한 값 | `editions/personal/install.sh:679-715`, `editions/project/install.sh:920-948` | 구현 | 시험(`install-smoke.sh`, `personal-verify-smoke.sh`) |
+| C-88 | Company read-back: 단계별 검증 스크립트를 실행하고, 출력과 종료 코드로 증거 JSON(`~/.oaos-install/evidence/`)을 남긴다. 증거 쓰기 실패는 종료 코드를 바꾸지 않는다 | `company-verify.sh:58-78`, `editions/company/lib/evidence.py` | 구현 | 시험(Company 스모크) |
+
+## 7. 종료 코드 현황과 통일 영향
+
+통일안(ADR 0003 §4): `0 PASS/verified` · `1 FAIL/오류` · `2 MANUAL(사람 확인 대기)` · `3 BLOCKED(게이트·선행 조건 차단)`.
+
+| 스크립트 | 0 | 1 | 2 | 3 | 그 밖 | 값을 읽는 쪽 | 통일 영향 |
+|---|---|---|---|---|---|---|---|
+| `editions/personal/install.sh` | 완료·verify PASS | 오류·verify FAIL | MANUAL 대기 | 차단 | — | 스킬 `oaos-bootstrap`(`SKILL.md` Phase 4, `references/verify-checklist.md`), `install-smoke.sh`, `personal-verify-smoke.sh` | 없음(이미 일치) |
+| `editions/project/install.sh` | 같음 | 같음 | 같음 | 같음 | — | 스킬, `project-smoke.sh` | 없음 |
+| `editions/company/install.sh` | 단계 적용 | 오류 | — | 차단 | — | Company 스모크, Company README | 없음(2를 쓰지 않음) |
+| `personal-verify.sh`·`project-verify.sh` | 모두 PASS | FAIL | MANUAL | 실행 불가 | — | 설치기(C-87), 스킬, 스모크 | 없음. 3의 뜻("실행 불가")은 BLOCKED로 읽는다 |
+| `company-verify.sh` | 통과 | 실패 | — | **선행 조건 차단 또는 사람 확인 대기** | — | `evidence.py`(종료 코드 기록), Company 스모크(이 스크립트 호출 46곳, 설치기·검증기를 합친 `== 3` 확인 74곳), Company README | **바뀜**: 3을 "확인 대기 → 2"와 "차단 → 3"으로 나눠야 한다. 단계별 `cNN-verify.sh`, 스모크 기대값, README, 증거 해석을 함께 고친다 |
+| `bootstrap/bin/oaos-secret-set` | 저장 | 잘못된 입력 | — | 보호 실패 | — | 설치기 게이트 안내, 스모크 | 없음 |
+| 설치 단계 함수(내부) | 완료 | 실패 | — | 차단 | 4 = 선택 안 함(`SKIP`) | 설치기 루프(`install.sh:707-711`) | `oaos` CLI 밖으로 4를 내보내지 않는다(내부 전용으로 유지) |
+| `platform_path himalaya`(W)·`platform_watchdog_check`(W) | — | — | — | 차단 | 4 = 이 레인에 없음 | verify, Personal 설치기 | 같음(내부 전용) |
+| CI(`.github/workflows/*`) | — | — | — | — | — | 스모크를 실행만 함 | 직접 영향 없음 |
+
+- 스킬 `oaos-bootstrap` `SKILL.md` Phase 4는 verify 종료 코드를 0·2·1만 설명하고 3(실행 불가)은 적지 않는다. 통일 때 함께 고친다.
+
+## 8. 차이 감사 요약 (2026-11-29, `fdf23ce`)
+
+- 명세 항목: 59개(C-01~C-88, 번호는 절마다 건너뜀).
+- 결함 6건(직접 확인):
+  1. C-26 `oaos_env_get`은 중복 키에서 마지막 줄, 포털은 첫 줄을 읽는다(재현함). → Hermes 기준은 마지막 줄. 포털 수정(2026-11-29)
+  2. C-27 `KEY = 값`을 `oaos_env_get`만 읽고 포털은 읽지 않는다(재현함). → Hermes는 읽는다. 포털 수정(2026-11-29)
+  3. C-46 macOS 비밀 파일 확인이 상위 디렉터리 쓰기 권한을 보지 않는다(코드 대조).
+  4. C-47 원자적 쓰기 실패 종료 코드가 레인마다 다르다(L 1, M·W 3)(코드 대조).
+  5. C-07 `jq`·Python이 모두 없으면 상태 파일 검사가 유효로 통과한다(코드 근거, 경미).
+  6. 종료 코드: `company-verify.sh`가 "확인 대기"와 "차단"을 같은 3으로 낸다(§7).
+- 불일치(결함 아님, 통합 대상): C-12 비밀값 패턴 목록 4벌, C-06 상태 파일 병합 2벌(`jq`·Python), C-72 메일 주소 규칙(포털과 다름), C-86 verify 판정 엔진 2벌.
+- 시험 공백 17건: C-05(실패 시 원본 보존), C-06, C-10, C-12, C-21(터미널 입력), C-22(이스케이프 왕복), C-26, C-27, C-29, C-30, C-31, C-46(macOS 상위 디렉터리), C-55(실제 변경 경로), C-58, C-86, 그리고 Python 없는 환경의 C-07, 메일 주소 규칙 C-72(직접).
+
+## 9. `oaos`로 옮길 것과 Shell에 남길 것
+
+| 구분 | 대상 | 이유 |
+|---|---|---|
+| **Rust `oaos`로** | `.env` 읽기·쓰기·비밀값 입력(C-20~C-32) | 비밀값 경로다. 파서를 포털과 한 벌로 맞춰 C-26·C-27을 없앤다 |
+| **Rust** | 상태 파일(C-01~C-07) | 형식 하나를 한 코드로 처리한다. `jq`·Python 두 판(C-06)과 C-07을 없앤다 |
+| **Rust** | 마스킹·비밀값 탐지 패턴(C-11·C-12) | 패턴 목록을 한 곳에 둔다 |
+| **Rust** | 파일 보호 확인·원자적 쓰기·SHA-256·경로·OS 판별·리스너 판정(C-40~C-51) | OS별 차이를 단위 시험으로 고정할 수 있다. C-46·C-47을 한 규칙으로 맞춘다 |
+| **Rust** | verify 판정 엔진(C-80~C-85, C-88의 집계) | 두 사본(C-86)을 없애고 종료 코드를 한 곳에서 정한다 |
+| **Rust** | Telegram·메일 확인(C-70~C-73) | 비밀값을 표준입력으로 받는 네트워크 확인이다. Python 의존을 줄인다 |
+| **Shell에 남김** | 에디션 설치 단계 본문, 호스트 변경(C-55), 게이트웨이·watchdog 등록(C-52·C-53), `hermes`·`git`·`systemctl`·`apt` 호출 | 외부 명령을 차례로 부르는 일이다. 에이전트가 읽고 고치기 쉬운 형태로 둔다 |
+| **Shell에 남김(당분간)** | W ACL 설정·확인(C-45·C-46의 W) | PowerShell·`icacls` 호출을 그대로 감싼다. Rust로 옮길지는 W 실기기 증거가 생긴 뒤 정한다 |
+| **Shell에 남김** | 스모크 시험 | 이전 기간 동안 두 구현을 같은 시험으로 비교한다 |
+
+## 10. 이전 순서 제안 (작은 단위부터)
+
+각 단계는 포털(R1)과 같은 방식으로 한다: 명세 항목별 Rust 단위 시험을 먼저 쓰고, Shell 함수 이름은 그대로 둔 채 내부만 `oaos` 호출로 바꾸고, 기존 스모크를 통과시킨다.
+
+| 순서 | 내용 | 해결하는 항목 |
+|---|---|---|
+| 0 | 바이너리 공급: 태그 릴리스에 대상별 `oaos`와 `SHA256SUMS`를 올리고, `bootstrap/lib`에 내려받기·체크섬 확인 도우미를 둔다. 체크섬이 맞지 않으면 멈춘다 | 이후 단계의 전제 |
+| 1 | `oaos env get/present/put`, `oaos secret set`(표준입력·숨김 입력). 포털과 같은 `.env` 파서를 공용 크레이트로 뺀다 | C-20~C-32, 결함 1·2 |
+| 2 | `oaos state get/mark/validate` | C-01~C-07, 결함 5 |
+| 3 | `oaos redact`(표준입력 → 표준출력), `oaos scan-secrets PATH…` | C-11·C-12 |
+| 4 | `oaos platform detect/path/hermes-home/file-check/sha256/listeners --loopback-only`(읽기 전용) | C-40~C-51, 결함 3·4 |
+| 5 | `oaos verify report`: Shell verifier가 점검 행을 넘기면 표·JSON·종료 코드를 만든다. 이어서 Company 종료 코드를 통일한다 | C-80~C-88, 결함 6 |
+| 6 | `oaos probe telegram`, `oaos probe mail imap|smtp`(비밀값은 `.env`에서 직접 읽음) | C-70~C-73 |
+| 7 | 설치 진입점 축소: `install.sh`는 바이너리 확보·확인 후 단계 본문(Shell)을 실행한다 | ADR 0003 R2 완료 |
+
+- 1~4는 읽기·쓰기 범위가 좁아 한 번에 하나씩 병합할 수 있다. 5는 Company 스모크 기대값을 함께 바꾸므로 따로 한다.
+- 0이 끝나기 전에는 W·M 사용자에게 바이너리를 줄 수 없다. 그 전까지 1~4는 L CI에서만 검증하고, Shell 구현을 대체 경로로 남긴다.

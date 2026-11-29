@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use rusqlite::params;
 use serde_json::{Value, json};
 
-use crate::env::env_put;
 use crate::outbound::Outbound;
 use crate::store::{Store, audit};
 use crate::util::{
     char_len, code_hash, ct_eq, is_email, is_invite_id, is_mm_id, is_six_digits, now, sha256_hex,
     sign, six_digit_code, token_urlsafe,
 };
+use oaos_env::env_put;
 
 pub const CODE_TTL: i64 = 600;
 pub const CODE_ATTEMPTS: i64 = 5;

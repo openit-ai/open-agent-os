@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::env::read_env;
+use oaos_env::read_env;
 
 pub const NOTIFY_RETRY: i64 = 600;
 

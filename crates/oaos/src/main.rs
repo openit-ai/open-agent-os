@@ -1,12 +1,21 @@
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use oaos::{Command, EXIT_FAIL, EXIT_PASS, help_text, parse, version_text};
+use oaos::{Command, EXIT_FAIL, EXIT_PASS, env_file, help_text, json_object, parse, version_text};
 
 fn main() -> ExitCode {
     let code = match parse(std::env::args().skip(1)) {
         Ok(Command::Help) => emit(&help_text()),
         Ok(Command::Version { json }) => emit(&version_text(json)),
+        Ok(Command::EnvGet { key, file }) => {
+            match oaos_env::read_env(&env_file(file.as_deref())).get(&key) {
+                Some(value) => emit(&format!("{value}\n")),
+                None => EXIT_FAIL,
+            }
+        }
+        Ok(Command::EnvDump { file }) => emit(&json_object(&oaos_env::read_env(&env_file(
+            file.as_deref(),
+        )))),
         Err(err) => {
             eprintln!("oaos: {}\nRun `oaos help` for usage.", err.0);
             EXIT_FAIL

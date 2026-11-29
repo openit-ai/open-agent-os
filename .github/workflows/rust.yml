@@ -45,6 +45,12 @@ jobs:
       # reads the database the other wrote (P-03).
       - name: Smoke with the Rust implementation
         run: OAOS_PORTAL_IMPL=rust OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
+      # docs/spec/oaos-cli.md C-26/C-27: python-dotenv (what Hermes uses) is the reference.
+      - name: .env rules match python-dotenv
+        run: |
+          cargo build --release --locked -p oaos
+          python3 -m venv /tmp/dotenv-venv && /tmp/dotenv-venv/bin/pip install -q 'python-dotenv==1.2.2'
+          OAOS_DOTENV_PYTHON=/tmp/dotenv-venv/bin/python OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/env-parser-diff.sh 2>&1 | grep -v 'could not parse statement'
       - name: Smoke with the Python implementation (Rust reads its database)
         run: OAOS_PORTAL_IMPL=python OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
 
