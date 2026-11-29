@@ -123,6 +123,7 @@ python3 "$OW" create --title "주간 노트" --collection <컬렉션 id> --text-
 - **기록·보존**: `~/oaos/portal/portal.db`(SQLite, 폴더 700·파일 600)에 신청·결정·감사(추가 전용 — 수정·삭제는 트리거가 거부, 메일 주소 미기록)를 남깁니다. 거절·만료 건의 개인정보는 30일(`OAOS_PORTAL_RETENTION_DAYS`) 뒤, 확인하지 않은 신청은 하루 뒤 지웁니다. 일일 백업은 SQLite 온라인 백업으로 `portal.db` 스냅샷을 담고, `restore.sh`가 복원합니다. Company로 올릴 때 `project-to-company.sh`가 승인 건을 `~/.config/oaos-company/member-candidates.json`(600)에 구성원 후보(`state=invited`)로 넘기며, G10 매핑은 관리자가 확정합니다.
 - **설정 값**: `OAOS_PORTAL_CALLBACK_SECRET`(설치기가 생성)·`OAOS_PORTAL_ADMINS`·`OAOS_PORTAL_TEAM_ID`(봇이 속한 팀이 하나면 자동, 여럿이면 `oaos-secret-set`으로 지정) 모두 Hermes `.env`에 있습니다. Mattermost 버튼 콜백은 `https://portal.<도메인>/api/portal/decide`로 들어오므로 Mattermost 서버가 자기 공인 주소에 접속할 수 있어야 합니다.
 - **관리자 알림 재시도**: 관리자 DM을 한 건도 보내지 못한 신청(Mattermost 일시 장애 등)은 동기화 때 다시 보냅니다(`OAOS_PORTAL_NOTIFY_RETRY_SECONDS`, 기본 600초 간격). 16 KiB를 넘는 요청 본문은 413으로 거부합니다.
+- **준비 상태 점검**: `python3 -I ~/oaos/portal/bin/oaos-portal.py --check`(서비스와 같은 환경 변수로 실행; `--json`, `--smtp`로 메일 로그인까지)가 G7 봇 비관리자·팀·관리자·G9 메일·G8 Outline 에이전트 토큰·콜백 주소를 점검하고 막힌 항목을 FAIL/BLOCKED로 보여 줍니다. 종료 코드 0 PASS · 1 FAIL · 2 MANUAL · 3 BLOCKED.
 - **구현과 명세**: 동작 명세는 [`docs/spec/project-portal.md`](../../docs/spec/project-portal.md)입니다. 설치기는 지금 Python 구현(`portal/server.py`)을 설치합니다. 같은 명세 시험을 통과하는 Rust 구현(`crates/oaos-portal`, ADR 0003 R1)은 CI에서만 검증하며, 릴리스 바이너리 배포(R2)와 함께 설치 대상이 됩니다. 두 구현은 같은 `portal.db`를 씁니다.
 
 ### Outline 첫 관리자 로그인과 신원 제공자(IdP)

@@ -69,6 +69,23 @@
 | P-44 | 재시작이 실패하면 관리자에게 DM으로 알린다 | §2.3 | 구현 | 시험 |
 | P-45 | 이미 처리한 건은 다시 처리하지 않는다 | — | 구현 | 시험 |
 
+## 5.1 준비 상태 점검 (`--check`, 2026-11-30 추가)
+
+`oaos-portal --check [--json] [--smtp]`(Python `server.py --check`도 같다)은 신청 흐름에 필요한 것을 읽기만 해서 점검한다. 비밀값은 출력하지 않는다. 종료 코드: 0 PASS(WARN 포함) · 1 FAIL · 2 MANUAL · 3 BLOCKED(가장 나쁜 항목 기준).
+
+| ID | 점검 | FAIL·BLOCKED 조건 |
+|---|---|---|
+| P-50 `callback-secret` | 콜백 비밀값 32자 이상 | 없거나 짧음 → FAIL |
+| P-51 `apply` | 신청 켜짐 | `OAOS_PORTAL_APPLY=off` → MANUAL |
+| P-52 `mattermost-bot` | G7: 토큰이 **봇**이고 `system_admin`이 아님 | 사람 계정·관리자 봇 → FAIL, 토큰 없음 → BLOCKED |
+| P-53 `team` | `OAOS_PORTAL_TEAM_ID`가 봇이 속한 팀 | 없음 → BLOCKED(봇의 팀 목록 표시), 엉뚱한 팀 → FAIL |
+| P-54 `admins` | `OAOS_PORTAL_ADMINS` 각각이 지금 시스템·팀 관리자 | 없음 → BLOCKED, 관리자 아님·봇 → FAIL |
+| P-55 `mattermost-email` | 봇이 사용자 메일을 읽을 수 있음(가입 확인) | 못 읽음 → WARN |
+| P-56 `mail` | G9 설정 3개(`--smtp`면 실제 로그인, 메일은 안 보냄) | 없음 → BLOCKED, 로그인 실패 → FAIL |
+| P-57 `outline` | G8: `OUTLINE_API_TOKEN`이 Outline **비관리자** 에이전트 계정. 메일이 G9 주소와 같음 | 없음 → BLOCKED(`OUTLINE_API_KEY`만 있으면 안내), 관리자 토큰 → FAIL, 메일 다름 → WARN |
+| P-58 `outline-invite` | 구성원 초대 허용 | 꺼짐 → WARN |
+| P-59 `callback-url` | 이 호스트에서 공개 콜백 주소가 응답(Mattermost 버튼이 부름) | 응답 없음 → FAIL |
+
 ## 6. 차이 감사 요약 (2026-11-29, main `32afd38` + PR #44·#45)
 
 - 결함 2건: P-14(본문 초과가 입력 오류와 같은 400), P-31(관리자 알림 실패 시 신청이 묻힘). 두 구현 모두 고친다.

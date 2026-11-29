@@ -9,7 +9,8 @@ Writes STATE_DIR/http.port and STATE_DIR/smtp.port, then serves until killed.
   MOCK_OUTLINE_TOKEN or the request gets 401.
 - Behaviour switches (files in STATE_DIR, read per request): mm-invite-off (team mail invite
   answers 403), outline-invite-off (users.invite answers 403), signups.json ({email: user_id}
-  for /users/email lookups), mm-dm-fail (POST /posts answers 500).
+  for /users/email lookups), mm-dm-fail (POST /posts answers 500), mm-bot-admin (the bot's
+  /users/me carries system_admin). Outline /api/auth.info answers for the agent account.
 - SMTP: plain, AUTH PLAIN accepted for MOCK_SMTP_USER / MOCK_SMTP_PASSWORD; each message is
   written to STATE_DIR/mail/<n>.eml. With STATE_DIR/smtp-fail present every RCPT answers 550.
 """
@@ -57,6 +58,12 @@ class HTTP(http.server.BaseHTTPRequestHandler):
             log.write(json.dumps({"method": method, "path": self.path, "body": body}) + "\n")
         token = (self.headers.get("Authorization") or "").replace("Bearer ", "", 1)
         path = self.path
+        if path.startswith("/api/auth.info"):
+            if token != os.environ["MOCK_OUTLINE_TOKEN"]:
+                return self.reply(401, {"ok": False})
+            return self.reply(200, {"ok": True, "data": {
+                "user": {"name": "agent", "email": os.environ.get("MOCK_SMTP_USER", ""), "role": "member"},
+                "team": {"name": "team", "preferences": {"membersCanInvite": True}}}})
         if path.startswith("/api/users.invite"):
             if token != os.environ["MOCK_OUTLINE_TOKEN"]:
                 return self.reply(401, {"ok": False})
@@ -66,7 +73,8 @@ class HTTP(http.server.BaseHTTPRequestHandler):
         if token != os.environ["MOCK_MM_TOKEN"]:
             return self.reply(401, {"id": "api.context.session_expired.app_error"})
         if path == "/api/v4/users/me":
-            return self.reply(200, {"id": BOT, "is_bot": True, "roles": "system_user"})
+            roles = "system_user system_admin" if flag("mm-bot-admin") else "system_user"
+            return self.reply(200, {"id": BOT, "username": "bot", "is_bot": True, "roles": roles})
         if path == "/api/v4/users/me/teams":
             return self.reply(200, [{"id": TEAM, "name": "team"}])
         if path == "/api/v4/channels/direct":

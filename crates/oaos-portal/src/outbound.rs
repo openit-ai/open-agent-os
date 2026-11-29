@@ -157,6 +157,36 @@ impl Outbound {
             .map_err(|_| MailError::Smtp)
     }
 
+    /// Connects, upgrades with STARTTLS (unless the test-only plain mode) and logs in; sends nothing.
+    pub fn smtp_login(&self, host: &str, user: &str, password: &str) -> Result<(), MailError> {
+        use lettre::transport::smtp::client::{SmtpConnection, TlsParameters};
+        use lettre::transport::smtp::extension::ClientId;
+        let hello = ClientId::default();
+        let mut connection = SmtpConnection::connect(
+            (host, self.config.smtp_port),
+            Some(Duration::from_secs(20)),
+            &hello,
+            None,
+            None,
+        )
+        .map_err(|_| MailError::Smtp)?;
+        if !self.config.smtp_plain {
+            let tls = TlsParameters::new(host.to_owned()).map_err(|_| MailError::Smtp)?;
+            connection
+                .starttls(&tls, &hello)
+                .map_err(|_| MailError::Smtp)?;
+        }
+        let result = connection
+            .auth(
+                &[Mechanism::Plain, Mechanism::Login],
+                &Credentials::new(user.to_owned(), password.to_owned()),
+            )
+            .map(|_| ())
+            .map_err(|_| MailError::Smtp);
+        let _ = connection.quit();
+        result
+    }
+
     pub fn bot_id(&self) -> Option<String> {
         match self.mm("GET", "/users/me", None) {
             (200, Some(body)) => body.get("id").and_then(Value::as_str).map(str::to_owned),

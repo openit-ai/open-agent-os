@@ -693,6 +693,126 @@ class Portal:
         return len(found)
 
 
+# --- readiness check (docs/spec/project-portal.md §8) ---------------------------------------
+
+CHECK_ORDER = {"PASS": 0, "WARN": 1, "MANUAL": 2, "BLOCKED": 3, "FAIL": 4}
+CHECK_EXIT = {"PASS": 0, "WARN": 0, "MANUAL": 2, "BLOCKED": 3, "FAIL": 1}
+
+
+def readiness(portal, smtp=False):
+    """Read-only checks of everything the access-request flow needs. Never prints a secret.
+    Returns [(status, id, message)]; status PASS|WARN|MANUAL|BLOCKED|FAIL."""
+    out, config, env = [], portal.config, portal.config.env()
+
+    def add(status, check_id, message):
+        out.append((status, check_id, message))
+
+    secret = env.get("OAOS_PORTAL_CALLBACK_SECRET", "")
+    add("PASS" if len(secret) >= 32 else "FAIL", "callback-secret",
+        "set (%d characters)" % len(secret) if len(secret) >= 32 else "OAOS_PORTAL_CALLBACK_SECRET absent or shorter than 32")
+    add("PASS" if config.apply_open() else "MANUAL", "apply",
+        "applications are open" if config.apply_open() else "OAOS_PORTAL_APPLY=off: applications are closed")
+    status, me = portal.out.mm("GET", "/users/me")
+    bot_id = me.get("id") if status == 200 and isinstance(me, dict) else None
+    if not env.get("MATTERMOST_TOKEN"):
+        add("BLOCKED", "mattermost-token", "MATTERMOST_TOKEN absent (G7)")
+    elif not bot_id:
+        add("FAIL", "mattermost-token", "MATTERMOST_TOKEN rejected by %s (HTTP %s)" % (config.mm_api, status))
+    else:
+        roles = str(me.get("roles", "")).split()
+        if not me.get("is_bot"):
+            add("FAIL", "mattermost-bot", "token belongs to a person (@%s), not a bot account (G7)" % me.get("username"))
+        elif "system_admin" in roles:
+            add("FAIL", "mattermost-bot", "bot @%s is a system administrator; G7 needs a non-admin bot" % me.get("username"))
+        else:
+            add("PASS", "mattermost-bot", "bot @%s without administrator role" % me.get("username"))
+    team = env.get("OAOS_PORTAL_TEAM_ID", "")
+    if bot_id:
+        status, teams = portal.out.mm("GET", "/users/me/teams")
+        teams = teams if status == 200 and isinstance(teams, list) else []
+        names = {t.get("id"): t.get("name") for t in teams if isinstance(t, dict)}
+        if MM_ID_RE.match(team) and team in names:
+            add("PASS", "team", "OAOS_PORTAL_TEAM_ID = %s (the bot is a member)" % names[team])
+        elif MM_ID_RE.match(team):
+            add("FAIL", "team", "OAOS_PORTAL_TEAM_ID is not a team of the bot")
+        else:
+            add("BLOCKED", "team", "OAOS_PORTAL_TEAM_ID absent; the bot's teams: %s" % (
+                ", ".join("%s (%s)" % (n, i) for i, n in sorted(names.items(), key=lambda x: str(x[1]))) or "none"))
+    admins = portal.admins()
+    if not admins:
+        add("BLOCKED", "admins", "OAOS_PORTAL_ADMINS has no Mattermost user ID")
+    elif bot_id:
+        bad, email_seen = [], False
+        for admin in admins:
+            allowed, user = portal.decider_allowed(admin, team)
+            if not allowed or (user or {}).get("is_bot"):
+                bad.append(admin)
+            email_seen = email_seen or bool((user or {}).get("email"))
+        add("FAIL" if bad else "PASS", "admins", "%d of %d are not active administrators: %s" % (len(bad), len(admins), ", ".join(bad))
+            if bad else "%d administrator(s), each a system or team admin" % len(admins))
+        add("PASS" if email_seen else "WARN", "mattermost-email",
+            "the bot can read user e-mail addresses (sign-up matching works)" if email_seen else
+            "the bot cannot read e-mail addresses; enable PrivacySettings.ShowEmailAddress or sign-ups are never matched")
+    mail = [k for k in ("OAOS_MAIL_ADDRESS", "OAOS_MAIL_PASSWORD", "OAOS_MAIL_SMTP_HOST") if not env.get(k)]
+    if mail:
+        add("BLOCKED", "mail", "G9 bot mailbox settings absent: %s" % ", ".join(mail))
+    elif smtp:
+        try:
+            with smtplib.SMTP(env["OAOS_MAIL_SMTP_HOST"], config.smtp_port, timeout=20) as client:
+                client.ehlo()
+                if not config.smtp_plain:
+                    client.starttls(context=ssl.create_default_context())
+                    client.ehlo()
+                client.login(env["OAOS_MAIL_ADDRESS"], env["OAOS_MAIL_PASSWORD"])
+            add("PASS", "mail", "SMTP login as %s succeeded (no mail sent)" % env["OAOS_MAIL_ADDRESS"])
+        except Exception as error:  # noqa: BLE001
+            add("FAIL", "mail", "SMTP login failed: %s" % type(error).__name__)
+    else:
+        add("PASS", "mail", "G9 settings present (login not tested; use --smtp)")
+    if not env.get("OUTLINE_API_TOKEN"):
+        hint = " (OUTLINE_API_KEY is set, but G8 needs a non-admin agent account's token under OUTLINE_API_TOKEN)" if env.get("OUTLINE_API_KEY") else ""
+        add("BLOCKED", "outline", "OUTLINE_API_TOKEN absent" + hint)
+    else:
+        status, info = portal.out.outline("auth.info", {})
+        data = info.get("data", {}) if status == 200 and isinstance(info, dict) else {}
+        user = data.get("user") or {}
+        if not user:
+            add("FAIL", "outline", "OUTLINE_API_TOKEN rejected by %s (HTTP %s)" % (config.outline_api, status))
+        elif user.get("role") == "admin" or user.get("isAdmin"):
+            add("FAIL", "outline", "token belongs to an Outline administrator (%s); G8 needs a member/editor agent account" % user.get("name"))
+        else:
+            same = str(user.get("email", "")).lower() == env.get("OAOS_MAIL_ADDRESS", "").lower()
+            add("PASS" if same else "WARN", "outline", "agent account %s (%s)%s" % (
+                user.get("name"), user.get("role"), "" if same else "; its e-mail differs from OAOS_MAIL_ADDRESS (G8)"))
+            invites = ((data.get("team") or {}).get("preferences") or {}).get("membersCanInvite")
+            add("PASS" if invites else "WARN", "outline-invite", "members may invite" if invites else
+                "members cannot invite; approvals will leave the Outline invite to an administrator")
+    if config.callback_url:
+        try:
+            with urllib.request.urlopen(config.callback_url + "/api/portal/health", timeout=10) as response:
+                ok = response.status == 200
+        except (OSError, ValueError):
+            ok = False
+        add("PASS" if ok else "FAIL", "callback-url", "%s/api/portal/decide is reachable" % config.callback_url if ok else
+            "%s/api/portal/health is not reachable from this host (Mattermost buttons call it)" % config.callback_url)
+    else:
+        add("FAIL", "callback-url", "OAOS_PORTAL_PUBLIC_URL (or OAOS_PORTAL_CALLBACK_URL) is not set")
+    return out
+
+
+def check_main(portal, as_json, smtp):
+    results = readiness(portal, smtp)
+    worst = max((r[0] for r in results), key=CHECK_ORDER.get, default="PASS")
+    if as_json:
+        print(json.dumps({"result": worst, "checks": [{"status": s, "id": i, "message": m} for s, i, m in results]},
+                         ensure_ascii=False))
+    else:
+        for status, check_id, message in results:
+            print("%-7s %-17s %s" % (status, check_id, message))
+        print("result: %s" % worst)
+    return CHECK_EXIT[worst]
+
+
 # --- HTTP ---------------------------------------------------------------------------------
 
 STYLE = ("body{font-family:system-ui,-apple-system,'Noto Sans KR',sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;"
@@ -881,6 +1001,8 @@ def main(argv):
         return 0
     if len(argv) > 1 and argv[1] == "--init":
         return 0
+    if len(argv) > 1 and argv[1] == "--check":
+        return check_main(portal, "--json" in argv[2:], "--smtp" in argv[2:])
     Handler.portal = portal
     server = http.server.ThreadingHTTPServer(("127.0.0.1", config.port), Handler)
     server.daemon_threads = True

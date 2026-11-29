@@ -60,7 +60,7 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-fn text(value: Option<&Value>) -> String {
+pub fn text(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -81,7 +81,7 @@ fn id_list(raw: &str) -> Vec<String> {
 }
 
 impl Portal {
-    fn config(&self) -> &crate::config::Config {
+    pub fn config(&self) -> &crate::config::Config {
         &self.out.config
     }
 
@@ -297,7 +297,7 @@ impl Portal {
     }
 
     /// P-33: re-reads the decider's role now: system_admin, or admin of the portal team.
-    fn decider_allowed(&self, user_id: &str, team_id: &str) -> (bool, Option<Value>) {
+    pub fn decider_allowed(&self, user_id: &str, team_id: &str) -> (bool, Option<Value>) {
         let (status, user) = self.out.mm("GET", &format!("/users/{user_id}"), None);
         let Some(user) = user.filter(|u| status == 200 && u.is_object()) else {
             return (false, None);
