@@ -129,6 +129,7 @@ hermes skills install https://raw.githubusercontent.com/openit-ai/open-agent-os/
 - **[`skills/higgsfield-media-generation`](skills/higgsfield-media-generation/SKILL.md)** — 생성 헬퍼: Higgsfield API로 이미지·영상 생성(제출 → 폴링 → 다운로드), 비용 사전 견적 내장.
 - **[`skills/figma-design-generation`](skills/figma-design-generation/SKILL.md)** — 채팅으로 Figma 디자인 제작: 공식 Figma MCP 서버로 화면·컴포넌트·다이어그램·디자인→코드 핸드오프를 만들고 전달 전 스크린샷으로 검수합니다. 무료 Figma 계정으로 시작(브라우저 로그인 1회).
 - **[`skills/naver-cafe-manager`](skills/naver-cafe-manager/SKILL.md)** — 채팅으로 네이버 카페 운영: 키워드 신규글 감시·알림, 글 작성(초안 우선), 댓글 확인·응답, 본문·사진 수집 — 쿠키 인증 Playwright로 감시·수집·댓글 조회 실측 검증(쓰기는 초안 우선 설계).
+- **[`skills/kakaotalk-agent`](skills/kakaotalk-agent/SKILL.md)** — 제안(ADR 0004): Android 폰의 에이전트 전용 카카오톡 계정 — 공식 앱의 알림만으로 대화를 화자별로 기록하고 회의록·검색·승인된 답장을 합니다(`oaos-kakao` relay · bridge · MCP). 전용 번호와 폰이 필요하며, 쓰기 전에 ADR의 운영정책·개인정보 항목을 먼저 확인하세요.
 - **[`skills/naver-blog-manager`](skills/naver-blog-manager/SKILL.md)** — 채팅으로 네이버 블로그 운영: 신규 글 감시, 글 작성(초안 우선), 댓글 확인·응답, 본문 md + 원본 화질 이미지 수집(zip 지원) 파이프라인 — 실측 검증.
 - **[`skills/sketchup-design-generation`](skills/sketchup-design-generation/SKILL.md)** — 채팅으로 스케치업 3D 모델 제작: 드래그 대신 치수를 입력하는 정확 치수 모델링과 SKP/PNG/STL 내보내기를 헤드리스 스케치업 웹 세션에서 수행하고, 데스크톱 스케치업은 오픈소스 SketchUp-MCP 서버로 연결합니다.
 - **[`skills/vps-youtube-content`](skills/vps-youtube-content/SKILL.md)** — VPS에서 YouTube IP·봇 차단으로 기본 자막 경로가 막힐 때 복구합니다: 차단 유형을 진단하고 최저비용 순 사다리(플레이어 클라이언트 회전 → PO Token 공급자 → 자격증명 없는 리더 프록시 → 사용자 승인 경로)를 적용합니다.

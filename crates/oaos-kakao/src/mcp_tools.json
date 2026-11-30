@@ -1,0 +1,230 @@
+{
+ "instructions": "KakaoTalk relay for the agent's own KakaoTalk account (a dedicated phone number) that is invited into chats to record them. Use list_rooms and get_transcript to read whole conversations with speakers for minutes, summaries and backups. Coverage is posted notifications only: no history, no closed rooms, no messages the phone did not announce. Call list_messages first, then reply_message with the exact message_id/room/sender from that result and a fresh operation_id per reply (reuse it only to retry the SAME reply after an uncertain outcome). queued is not delivery; poll reply_result. After an MCP restart call list_messages again before replying.",
+ "tools": [
+  {
+   "description": "Relay and policy health. Shows whether any chat is allowlisted at all.",
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "statusArguments"
+   },
+   "name": "status"
+  },
+  {
+   "description": "Read notifications newer than `since`, filtered by the allowlist.\n\nReturns next_since (advance even when messages is empty) and has_more.\nEmpty list with policy_blocked=true means no allowlist is configured.\n",
+   "inputSchema": {
+    "properties": {
+     "since": {
+      "default": 0,
+      "title": "Since",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 50,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "type": "object",
+    "title": "list_messagesArguments"
+   },
+   "name": "list_messages"
+  },
+  {
+   "description": "Queue a reply to one already-observed notification.\n\nRequires confirmed=true (the user approved this exact text and target) and a\nfresh operation_id; reusing an operation_id with different content is refused.\nTarget room/sender must match the observed message and the allowlist.\n",
+   "inputSchema": {
+    "properties": {
+     "message_id": {
+      "title": "Message Id",
+      "type": "integer"
+     },
+     "room": {
+      "title": "Room",
+      "type": "string"
+     },
+     "sender": {
+      "title": "Sender",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "operation_id": {
+      "title": "Operation Id",
+      "type": "string"
+     },
+     "confirmed": {
+      "default": false,
+      "title": "Confirmed",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "message_id",
+     "room",
+     "sender",
+     "text",
+     "operation_id"
+    ],
+    "type": "object",
+    "title": "reply_messageArguments"
+   },
+   "name": "reply_message"
+  },
+  {
+   "description": "Allowlisted chat rooms the agent account records, with which speakers are included\n('all' for group-chat archiving) and the auto-reply mode.",
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "list_roomsArguments"
+   },
+   "name": "list_rooms"
+  },
+  {
+   "description": "Full conversation of one allowlisted room for minutes/summaries/backup.\n\nstart/end: 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' in KST (end exclusive); default the last 24h.\nMessages are oldest-first with sender, sender_key (distinguishes same display names),\nis_self (this agent account, shown by the Hermes agent's own name) and time (epoch ms). Also returns a ready-to-read `text`\ntranscript '[HH:MM] 화자: 본문'. Coverage is notifications only (see coverage_note).\n",
+   "inputSchema": {
+    "properties": {
+     "room": {
+      "title": "Room",
+      "type": "string"
+     },
+     "start": {
+      "default": "",
+      "title": "Start",
+      "type": "string"
+     },
+     "end": {
+      "default": "",
+      "title": "End",
+      "type": "string"
+     },
+     "device": {
+      "default": "",
+      "title": "Device",
+      "type": "string"
+     },
+     "limit": {
+      "default": 2000,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "room"
+    ],
+    "type": "object",
+    "title": "get_transcriptArguments"
+   },
+   "name": "get_transcript"
+  },
+  {
+   "description": "Search allowlisted rooms by text or speaker name (newest first). 3+ characters use Korean-friendly\nsubstring full-text search; shorter terms use plain contains. Optional room and KST period\n('YYYY-MM-DD[ HH:MM]'). Use get_transcript around a hit's time for context.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "title": "Query",
+      "type": "string"
+     },
+     "room": {
+      "default": "",
+      "title": "Room",
+      "type": "string"
+     },
+     "start": {
+      "default": "",
+      "title": "Start",
+      "type": "string"
+     },
+     "end": {
+      "default": "",
+      "title": "End",
+      "type": "string"
+     },
+     "limit": {
+      "default": 50,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "type": "object",
+    "title": "search_messagesArguments"
+   },
+   "name": "search_messages"
+  },
+  {
+   "description": "Publish a file as an expiring download link (days 1..90) to send in KakaoTalk instead of the\nfile itself. Only files under ~/.hermes/state/kakao-outbox, kakao-minutes, kakao-media or\nkakao-archive/media can be shared — write a file to kakao-outbox first to share it.",
+   "inputSchema": {
+    "properties": {
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "days": {
+      "default": 7,
+      "title": "Days",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "type": "object",
+    "title": "share_fileArguments"
+   },
+   "name": "share_file"
+  },
+  {
+   "description": "Post text (e.g. a share_file link or minutes summary) into an allowlisted room, as an\ninline reply to that room's latest notification. Requires confirmed=true (user approved this\nexact text and room) and a fresh operation_id. Refused in record-only rooms where the owner has\nnot spoken. queued is not delivery; poll reply_result.",
+   "inputSchema": {
+    "properties": {
+     "room": {
+      "title": "Room",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "operation_id": {
+      "title": "Operation Id",
+      "type": "string"
+     },
+     "confirmed": {
+      "default": false,
+      "title": "Confirmed",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "room",
+     "text",
+     "operation_id"
+    ],
+    "type": "object",
+    "title": "post_to_roomArguments"
+   },
+   "name": "post_to_room"
+  },
+  {
+   "description": "Delivery state for a reply operation. 'sent' means the phone accepted the\nreply intent, not that Kakao delivered it or the recipient read it.",
+   "inputSchema": {
+    "properties": {
+     "operation_id": {
+      "title": "Operation Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "operation_id"
+    ],
+    "type": "object",
+    "title": "reply_resultArguments"
+   },
+   "name": "reply_result"
+  }
+ ]
+}
