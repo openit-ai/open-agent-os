@@ -35,6 +35,21 @@ info() { log_line INFO "$*"; }
 warn() { log_line WARN "$*" >&2; }
 die() { log_line ERROR "$*" >&2; exit 1; }
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
+# The official Hermes installers add their command directory to PATH only for shells started
+# later: install.sh edits ~/.bashrc, ~/.profile or ~/.zshrc (Linux, macOS), and install.ps1
+# run with -File edits the User PATH in the registry (Windows). A non-login or already-open
+# bash would not find hermes, so add the known directory for this process when hermes is there.
+oaos_hermes_path() {
+  have_cmd hermes && return 0
+  local dir home=''
+  if declare -F platform_hermes_home >/dev/null; then home=$(platform_hermes_home 2>/dev/null || true); fi
+  for dir in "$HOME/.local/bin" ${home:+"$home/bin"}; do
+    if [[ -x $dir/hermes || -x $dir/hermes.exe ]]; then
+      PATH="$dir:$PATH"; export PATH; hash -r
+      return 0
+    fi
+  done
+}
 
 # Called after platform.sh is loaded by Personal entrypoints. Other editions
 # keep their POSIX paths and do not need the platform boundary.

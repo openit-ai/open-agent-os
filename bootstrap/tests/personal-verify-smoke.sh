@@ -19,7 +19,7 @@ done
 chmod 700 "$HOME/.hermes"
 printf 'TELEGRAM_BOT_TOKEN=123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' > "$HOME/.hermes/.env"
 chmod 600 "$HOME/.hermes/.env"
-printf 'model:\n  default: test\napi_key: ${OPENAI_API_KEY}\nmax_tokens: 4096\n' > "$HOME/.hermes/config.yaml"
+printf 'model:\n  default: test\napi_key: ${OPENAI_API_KEY}\nmax_tokens: 4096\n  # api_key: "your-api-key-here"\n#   sudo_password: "your-password-here"\n' > "$HOME/.hermes/config.yaml"
 printf '[Timer]\n' > "$HOME/.config/systemd/user/oaos-gateway-watchdog.timer"
 git init -q -b main "$HOME/data/wiki"
 printf 'wiki\n' > "$HOME/data/wiki/index.md"

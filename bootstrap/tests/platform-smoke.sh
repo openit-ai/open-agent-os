@@ -125,6 +125,30 @@ printf 'PASS: test-only overrides and macOS/Windows dry-run without side effects
   platform_secret_check "$HOME/mac-secret" || fail 'macOS secret read-back'
   [[ $(platform_sha256 "$HOME/mac-secret") == $(test_sha256 "$HOME/mac-secret") ]] || fail 'macOS shasum'
   platform_gateway_autostart check || fail 'macOS launchd diagnostic'
+  # Hermes 0.23 launchd_status output (V1 on a MacBook, 2026-12-01): no word "running".
+  # shellcheck disable=SC2317,SC2329
+  hermes() { [[ $1 == gateway && $2 == status ]] && printf '%s\n' "$mock_gateway_status"; }
+  mock_gateway_status=$'Launchd plist: /x/ai.hermes.gateway.plist\n✓ Service definition matches the current Hermes install\n✓ Gateway is supervised by launchd (PID 55473)\n  Auto-start at login and auto-restart on crash are available.'
+  platform_gateway_status || fail 'macOS Hermes 0.23 supervised status'
+  mock_gateway_status=$'Launchd plist: /x\n✗ Gateway service is not loaded\n  Note: a detached gateway process is running (PID 9)'
+  if platform_gateway_status; then fail 'macOS unloaded job accepted'; fi
+  mock_gateway_status=$'Launchd plist: /x\n⚠ Gateway service is registered but launchd is not supervising it\n✗ No fallback process is running'
+  if platform_gateway_status; then fail 'macOS unsupervised job accepted'; fi
+  mock_gateway_status=$'Launchd plist: /x\n✓ Gateway service is registered with launchd\n{ "PID" = 0; }'
+  if platform_gateway_status; then fail 'macOS registered-without-PID accepted'; fi
+  # Windows (Hermes 0.23): a Task Scheduler "Status: Running" field must not outvote the verdict line.
+  mock_gateway_status=$'✓ Scheduled Task registered: Hermes_Gateway\r\n  Status: Running\r\n✗ No gateway process detected\r'
+  if platform_gateway_status_text_running "$(printf '%s' "$mock_gateway_status" | tr -d '\r')"; then fail 'Windows missing process accepted'; fi
+  platform_gateway_status_text_running $'✓ Scheduled Task registered: Hermes_Gateway\n  Status: Ready\n✓ Gateway process running (PID: 4242)' || fail 'Windows Hermes 0.23 running status'
+  # Linux: journal lines from an earlier restart ("Stopped ...") must not read as stopped.
+  platform_gateway_status_text_running $'● hermes-gateway.service\n     Active: active (running) since today\nDec 01 systemd[1]: Stopped hermes-gateway.service\n✓ User gateway service is running\n✓ Systemd linger is enabled (service survives logout)' || fail 'Linux journal Stopped line misread'
+  if platform_gateway_status_text_running $'     Active: inactive (dead)\n✗ User gateway service is stopped'; then fail 'Linux stopped accepted'; fi
+  # lsof exits 1 when nothing listens; that must read as "no listener", not "tool missing".
+  # shellcheck disable=SC2317,SC2329
+  lsof() { return 1; }
+  listeners_code=0; listeners=$(platform_listeners 9119) || listeners_code=$?
+  [[ $listeners_code == 0 && -z $listeners ]] || fail 'macOS lsof empty answer'
+  unset -f lsof
   code=0
   platform_timezone_set Asia/Tokyo 2>"$temp_root/mac-block.err" || code=$?
   if [[ $code != 3 ]] || ! grep -Fq BLOCKED "$temp_root/mac-block.err"; then fail 'macOS timezone was not blocked'; fi

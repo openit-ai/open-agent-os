@@ -12,6 +12,7 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$repo_root/bootstrap/lib/mail.sh"
 # shellcheck source=editions/project/lib.sh
 . "$repo_root/editions/project/lib.sh"
+oaos_hermes_path
 
 stages=(prep hermes llm telegram wiki harness cron stack ingress mail team portal gateway verify)
 export OAOS_STATE_EDITION=project
@@ -329,6 +330,7 @@ do_hermes() {
   fi
   bash "$installer" || return 1
   hash -r
+  oaos_hermes_path
   if ! have_cmd hermes || ! hermes --version >/dev/null 2>&1; then
     warn 'Hermes is not on PATH after installation; open a new shell.'
     return 3
