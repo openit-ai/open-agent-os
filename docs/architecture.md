@@ -4,7 +4,7 @@
 > **관계**: 본 문서가 OAOS 제품 설계의 **단일 최종본**이다. 구 플랫폼(비공개 `open-agent-os-platform`, 아키텍처 v1.7.5·제품 0.1.10)은 Company 에디션 흡수 원천으로만 참조한다. 버전별 사본 파일을 두지 않고 변경 이력은 git과 아래 개정 이력으로 관리한다.
 > **목표**: Hermes Agent 설치 후 **저장소 URL 하나를 알려주면** README 설명부터 대부분의 설치, 최종 테스트까지 에이전트가 자동 진행 — 사용자는 **링크 확인·선택·최소 복사/붙여넣기**만 한다.
 > **입력**: 3-에디션 설계 요구(2026-09-25) · 구축 실측 가이드 2종(개인용·프로젝트용, 2026-09-22)
-> **버전**: v2.3.1 (2026-12-01) — 현행 최종본 · 개정 이력은 부록 D
+> **버전**: v2.3.2 (2026-12-01) — 현행 최종본 · 개정 이력은 부록 D
 > **수치 원칙**: 금액·제품명·경로·구성 값은 공식 출처로 검증해 기재(§0-1, 부록 C)
 
 ---
@@ -315,10 +315,10 @@ open-agent-os/
 
 개발 트랙(D)과 실설치 검증 트랙(V)을 분리한다(2026-11-16 결정). D는 코드·정책·자동 테스트(CI)로 완료 판정하고, V는 실기기·실서버 증거로 별도 판정한다. V가 끝나지 않았다는 이유로 D를 미완료로 표기하지 않으며, 반대로 D 완료를 실설치 검증 완료로 표기하지도 않는다.
 
-| 단계 | 범위 | D 완료 판정(코드·CI) | 현황(2026-11-16) |
+| 단계 | 범위 | D 완료 판정(코드·CI) | 현황(2026-12-01) |
 |---|---|---|---|
-| **P0 — Personal** | README/START-HERE · `skills/oaos-bootstrap` · `editions/personal` · `bootstrap/verify/personal` · 3-OS 레인 | 3-OS CI 매트릭스 + 스모크 PASS | 정책 정합 PR #33(CI 통과, 머지 대기) — 머지 시 D 완료 |
-| **P1 — Project** | install/verify(project) · 네이티브 systemd 스택 · nginx/TLS · Personal→Project 이전 | Project 스모크 + Personal→Project 이전 스모크 PASS | 정책 정합 PR #35 + 이전 스모크(#33) — 머지 시 D 완료 |
+| **P0 — Personal** | README/START-HERE · `skills/oaos-bootstrap` · `editions/personal` · `bootstrap/verify/personal` · 3-OS 레인 | 3-OS CI 매트릭스 + 스모크 PASS | **D 완료** — 정책 정합 PR #33 병합(2026-11-17, v2.2.0), 이후 G5 메일(#39)·`.env` 규칙(#48·#52)·상태 파일(#54) 반영. 실기기 V1은 미실시 |
+| **P1 — Project** | install/verify(project) · 네이티브 systemd 스택 · nginx/TLS · Personal→Project 이전 | Project 스모크 + Personal→Project 이전 스모크 PASS | **D 완료** — 정책 정합 PR #35 병합(2026-11-17, v2.2.0), 이후 포털(#43~#50, 명세 `spec/project-portal.md`) 반영. 신규 VPS V2는 미실시 |
 | **P2 — Company** | C01~C17 · 선택 연동(G11·G12) · 멀티 LLM 라우팅(G13) · 정책·승인·감사·Vault·ACL 검색·콘솔 | Phase별 DB 스모크 + read-back SQL PASS(CI) | C01~C17 병합 · 보안 강화 PR #34 · 구조 정리·`members` 권한(PR #37) · 운영 보안 O4~O9(복구 드릴 키 복원·RTO, Vault 키 회전, 정의자 역할 분리, 무root 백업·보존, 증거 JSON, 콘솔 표 쓰기 제한 — PR #40) 완료 · 런타임 연결(서비스 API, ADR 0001 제안)·콘솔 조치·OAuth·성능 하네스는 후속 |
 
 | V 트랙(별도·후속) | 대상 | 완료 판정(증거) |
@@ -391,3 +391,4 @@ open-agent-os/
 | v2.2 | 2026-11-19 | Project 포털 구현([ADR 0002](adr/0002-project-portal-onboarding.md)): §2.4 G0 포트 8790·G6 포털 역할, §4.2 포털(소개·사용 안내·이용 신청·Mattermost 승인·허용 목록 갱신·감사·백업·Company 후보 이관) · 설치 단계 `portal`(`team` 뒤) |
 | v2.3 | 2026-11-29 | 구현 언어 전환 [ADR 0003](adr/0003-rust-language-transition.md) 승인 반영: §5.2 Rust workspace·`crates/oaos`·CI `rust.yml`, §7 R 트랙(완성도 우선 원칙·종료 코드 통일안) |
 | v2.3.1 | 2026-12-01 | 로드맵 P2 — Company 행 현행화: 운영 보안 O4~O9 구현(PR #40) 반영, 런타임 연결은 ADR 0001 제안 단계(PR #41) |
+| v2.3.2 | 2026-12-01 | 로드맵 P0·P1 현황 칸 현행화: PR #33·#35 "머지 대기" → 병합(2026-11-17)·D 완료, 실설치 V1·V2 미실시 명시 |
