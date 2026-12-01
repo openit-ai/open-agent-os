@@ -59,6 +59,16 @@ jobs:
       - name: Smoke with the Python implementation (Rust reads its database)
         run: OAOS_PORTAL_IMPL=python OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
 
+  kakao-contract:
+    name: oaos-kakao contract (relay, MCP, bridge)
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # docs/spec/kakao-*.md: the real binary against temp databases, a fake hermes/adb and a fake phone.
+      - name: Contract tests
+        run: bash bootstrap/tests/kakao-contract-smoke.sh
+
   build:
     name: Build ${{ matrix.target }}
     needs: check
@@ -67,7 +77,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # oaos-portal is a Linux (Project server) service; other targets build the CLI only.
+          # oaos-portal and oaos-kakao are Linux services; other targets build the CLI only.
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, musl: true, packages: --workspace }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true, packages: --workspace }
           - { os: macos-latest, target: aarch64-apple-darwin, packages: -p oaos }
@@ -95,6 +105,11 @@ jobs:
           if [[ -f $portal ]]; then
             "$portal" --unknown 2>/dev/null && { echo 'oaos-portal accepted an unknown argument'; exit 1; }
             cp "$portal" "dist/oaos-portal-${{ matrix.target }}"
+          fi
+          kakao=target/${{ matrix.target }}/release/oaos-kakao
+          if [[ -f $kakao ]]; then
+            "$kakao" version
+            cp "$kakao" "dist/oaos-kakao-${{ matrix.target }}"
           fi
           cd dist
           if command -v sha256sum >/dev/null; then sha256sum oaos-* > SHA256SUMS-${{ matrix.target }}
