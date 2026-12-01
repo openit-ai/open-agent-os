@@ -72,8 +72,12 @@ oaos_state_edition() { printf '%s' "${OAOS_STATE_EDITION:-personal}"; }
 # A verified oaos binary (bootstrap/lib/oaos-bin.sh, loaded with secret.sh) handles the state
 # file when available; the jq / Python versions below stay as the fallback (spec C-01..C-07).
 oaos_state_bin() {
+  local bin
   declare -F oaos_bin_path >/dev/null 2>&1 || return 4
-  oaos_bin_path oaos 2>/dev/null
+  bin=$(oaos_bin_path oaos 2>/dev/null) || return 4
+  # The pinned release may predate `oaos state` (v2.3.0 does): then keep jq / Python.
+  oaos_bin_supports "$bin" state mark || return 4
+  printf '%s\n' "$bin"
 }
 oaos_state_bin_path() {
   if [[ ${OAOS_PLATFORM:-} == windows-gitbash ]] && declare -F platform_windows_convert_path >/dev/null; then

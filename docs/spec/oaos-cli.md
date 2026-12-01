@@ -187,3 +187,4 @@
 - `oaos state get NAME` · `state mark NAME STATUS [--detail]` · `state validate`(옵션 `--file`·`--edition`·`--stages`, 기본값은 `OAOS_STATE_FILE`·`OAOS_STATE_EDITION`·`OAOS_STAGES`). 병합 규칙(C-02)·검증(C-03·C-04)은 Shell과 같고, 쓰기는 원자적이다(C-05).
 - `stage_status`·`state_valid`·`stage_mark`는 검증된 바이너리가 있으면 `oaos state`를 쓰고, 없으면 `jq`·Python 판을 쓴다. Windows는 쓰기 뒤 ACL 보호를 다시 적용·확인한다.
 - 시험: `state-diff.sh`(세 판 대조 640건, 거부 44건 일치, 깨진 파일·없는 파일 판정, 판정 도구 없음 = 3). 기존 스모크 9종(Company 2종 포함)을 바이너리 경로와 대체 경로 양쪽으로 통과.
+- **버전 어긋남 방지(B-09)**: 저장소의 Shell은 lock이 고정한 릴리스보다 새 명령을 부를 수 있다(v2.3.0에는 `oaos state`가 없다). `oaos_bin_supports BIN 단어…`가 `oaos help`에 그 명령이 있을 때만 바이너리를 쓰게 하고, 없으면 `jq`·Python 판을 쓴다. 시험: `state-diff.sh`의 "옛 바이너리" 경우.

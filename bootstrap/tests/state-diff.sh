@@ -15,9 +15,11 @@ cat > "$temp_root/run.sh" <<'SH'
 set -u
 . "$REPO/bootstrap/lib/common.sh"
 . "$REPO/bootstrap/lib/platform.sh"
+. "$REPO/bootstrap/lib/oaos-bin.sh"
 impl=$1; shift
 case $impl in
-  rust) oaos_bin_path() { printf '%s\n' "$OAOS_BIN"; } ;;
+  rust) oaos_bin_path() { printf '%s\n' "$OAOS_BIN"; }
+        oaos_bin_supports "$OAOS_BIN" state mark || { echo "OAOS_BIN lacks state" >&2; exit 9; } ;;
   jq) oaos_bin_path() { return 4; } ;;
   python) oaos_bin_path() { return 4; }; have_cmd() { [[ $1 != jq ]] && command -v "$1" >/dev/null 2>&1; } ;;
 esac
@@ -104,4 +106,12 @@ env OAOS_STATE_FILE="$temp_root/s.json" REPO="$repo_root" bash -c '
   oaos_bin_path() { return 4; }; have_cmd() { return 1; }; platform_python() { return 1; }
   hash -r; PATH=/nonexistent state_valid' 2>/dev/null || code=$?
 [[ $code == 3 ]] || { printf 'FAIL: state_valid without any JSON reader exited %s (want 3)\n' "$code" >&2; exit 1; }
-printf 'PASS: jq, Python and oaos agree on state writes, reads and validation; no-reader case is 3\n'
+# A pinned release older than `oaos state` (v2.3.0): its help lacks the command, so the Shell
+# keeps jq / Python instead of failing.
+printf '#!/usr/bin/env bash\n[[ $1 == help ]] && echo "  oaos env get KEY"; exit 1\n' > "$temp_root/old-oaos"; chmod 700 "$temp_root/old-oaos"
+rm -f "$temp_root/old.json"
+env OAOS_STATE_FILE="$temp_root/old.json" REPO="$repo_root" OLD="$temp_root/old-oaos" OAOS_PLATFORM=linux bash -c '
+  . "$REPO/bootstrap/lib/common.sh"; . "$REPO/bootstrap/lib/platform.sh"; . "$REPO/bootstrap/lib/oaos-bin.sh"
+  oaos_bin_path() { printf "%s\n" "$OLD"; }
+  stage_mark prep done && [[ $(stage_status prep) == done ]]' || { printf 'FAIL: an older pinned binary without `state` broke stage_mark\n' >&2; exit 1; }
+printf 'PASS: jq, Python and oaos agree on state writes, reads and validation; no-reader case is 3; an older binary falls back\n'
