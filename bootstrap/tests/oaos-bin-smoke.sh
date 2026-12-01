@@ -39,7 +39,7 @@ requests() { grep -c "GET /$asset" "$temp_root/http.log" || true; }
 # 1. download + verify + cache
 code=0; path=$(oaos_bin_path oaos 2>"$temp_root/err") || code=$?
 [[ $code == 0 ]] || fail "first resolve exited $code: $(cat "$temp_root/err")"
-[[ $path == "$HOME/.oaos/bin/v0.0.0-test/$asset" && -x $path ]] || fail "unexpected path $path"
+[[ $path == "$HOME/.oaos/cache/bin/v0.0.0-test/$asset" && -x $path ]] || fail "unexpected path $path"
 [[ $(platform_sha256 "$path") == "$sha" ]] || fail 'cached binary differs from the lock'
 [[ $(requests) == 1 ]] || fail 'expected one download'
 # 2. second call reuses the cache
@@ -54,7 +54,7 @@ rm -rf "$HOME/.oaos"
 cp "$release/$asset" "$temp_root/good"; printf 'evil\n' >> "$release/$asset"
 code=0; oaos_bin_path oaos >/dev/null 2>"$temp_root/err" || code=$?
 [[ $code == 3 ]] && grep -Fq 'does not match the SHA-256' "$temp_root/err" || fail "tampered asset exit $code"
-[[ -z $(find "$HOME/.oaos/bin" -type f 2>/dev/null) ]] || fail 'tampered download left a file'
+[[ -z $(find "$HOME/.oaos/cache/bin" -type f 2>/dev/null) ]] || fail 'tampered download left a file'
 cp "$temp_root/good" "$release/$asset"
 # 5. insecure source outside test mode: BLOCKED
 code=0; OAOS_TEST_MODE=0 oaos_bin_path oaos >/dev/null 2>&1 || code=$?
@@ -69,6 +69,7 @@ printf '# version v0.0.0-test\n' > "$temp_root/empty.lock"
 code=0; OAOS_BIN_LOCK="$temp_root/empty.lock" oaos_bin_path oaos >/dev/null 2>&1 || code=$?; [[ $code == 4 ]] || fail "unpinned asset exit $code"
 code=0; oaos_bin_path nonsense >/dev/null 2>&1 || code=$?; [[ $code == 4 ]] || fail "unknown tool exit $code"
 code=0; OAOS_BIN_OFFLINE=1 oaos_bin_path oaos >/dev/null 2>&1 || code=$?; [[ $code == 4 ]] || fail "offline exit $code"
+code=0; ( unset OAOS_BIN_BASE_URL; oaos_bin_path oaos ) >/dev/null 2>&1 || code=$?; [[ $code == 4 ]] || fail "test mode without a test URL downloaded (exit $code)"
 mv "$release/$asset" "$temp_root/moved"
 code=0; oaos_bin_path oaos >/dev/null 2>&1 || code=$?; [[ $code == 4 ]] || fail "download error exit $code"
 mv "$temp_root/moved" "$release/$asset"

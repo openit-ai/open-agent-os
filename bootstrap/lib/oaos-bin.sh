@@ -10,8 +10,9 @@
 # Trust: bootstrap/oaos-bin.lock is committed with the repository and pins the release tag and
 # the SHA-256 of every asset; a downloaded file is used only when it matches the lock.
 # Overrides: OAOS_BIN (path of an oaos binary to use as is), OAOS_BIN_LOCK, OAOS_BIN_CACHE
-# (default ~/.oaos/bin), OAOS_BIN_OFFLINE=1 (never download), OAOS_BIN_BASE_URL (test mode
-# may use http://127.0.0.1).
+# (default ~/.oaos/cache/bin), OAOS_BIN_OFFLINE=1 (never download), OAOS_BIN_BASE_URL (test mode
+# may use http://127.0.0.1). OAOS_TEST_MODE=1 never downloads unless OAOS_BIN_BASE_URL is set,
+# so smoke tests stay hermetic.
 
 oaos_bin_repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
@@ -68,13 +69,14 @@ oaos_bin_path() {
   version=$(oaos_bin_lock_version "$lock")
   sha=$(oaos_bin_lock_sha "$lock" "$asset")
   [[ -n $version && -n $sha ]] || return 4
-  cache_dir=${OAOS_BIN_CACHE:-${HOME:?}/.oaos/bin}/$version
+  cache_dir=${OAOS_BIN_CACHE:-${HOME:?}/.oaos/cache/bin}/$version
   cached=$cache_dir/$asset
   if [[ -f $cached ]]; then
     if oaos_bin_matches "$cached" "$sha"; then printf '%s\n' "$cached"; return 0; fi
     rm -f -- "$cached"   # damaged or replaced cache entry: fetch again and verify
   fi
   [[ ${OAOS_BIN_OFFLINE:-0} == 1 ]] && return 4
+  [[ ${OAOS_TEST_MODE:-0} == 1 && -z ${OAOS_BIN_BASE_URL:-} ]] && return 4
   base=${OAOS_BIN_BASE_URL:-https://github.com/openit-ai/open-agent-os/releases/download/$version}
   case $base in
     https://*) ;;
@@ -83,7 +85,7 @@ oaos_bin_path() {
     *) printf 'BLOCKED: binary source must be https: %s\n' "$base" >&2; return 3 ;;
   esac
   url=${base%/}/$asset
-  mkdir -p -- "$cache_dir" && chmod 700 "${OAOS_BIN_CACHE:-$HOME/.oaos/bin}" "$cache_dir" 2>/dev/null || true
+  mkdir -p -- "$cache_dir" && chmod 700 "${OAOS_BIN_CACHE:-$HOME/.oaos/cache/bin}" "$cache_dir" 2>/dev/null || true
   tmp=$cache_dir/.$asset.$$
   if ! curl -fsSL --retry 2 --max-time 120 -o "$tmp" "$url"; then
     rm -f -- "$tmp"

@@ -100,10 +100,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
+          # oaos-* already matches oaos-bin.lock; naming it again made the upload fail (422, v2.3.0).
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" oaos-* SHA256SUMS oaos-bin.lock --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" oaos-* SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" oaos-* SHA256SUMS oaos-bin.lock --draft --verify-tag --title "$TAG" \
+            gh release create "$TAG" oaos-* SHA256SUMS --draft --verify-tag --title "$TAG" \
               --notes "Binaries for $TAG. Verify with SHA256SUMS or gh attestation verify. Copy oaos-bin.lock to bootstrap/oaos-bin.lock in a pull request." \
               --repo "$GITHUB_REPOSITORY"
           fi

@@ -167,9 +167,9 @@
 | B-02 | `SHA256SUMS`는 Linux 한 곳에서 다시 계산한다(Windows `sha256sum`의 `*` 표기 차이를 없앰). 같은 내용에 `# version <태그>`를 붙인 `oaos-bin.lock`을 만든다 | 구현 | CI |
 | B-03 | 태그 릴리스에는 빌드 출처 증명(attestation)을 붙이고 **초안(draft)** 릴리스에 올린다. 공개는 사람이 한다 | 구현 | 첫 태그 때 |
 | B-04 | 설치기가 믿는 체크섬은 저장소에 커밋된 `bootstrap/oaos-bin.lock`뿐이다. 릴리스 서버의 파일은 이 값과 같을 때만 쓴다 | 구현(`oaos-bin.sh`) | 시험 |
-| B-05 | `oaos_bin_path NAME`: 캐시(`~/.oaos/bin/<태그>/`)가 lock과 맞으면 그대로 쓰고, 손상됐으면 다시 받는다 | 구현 | 시험 |
+| B-05 | `oaos_bin_path NAME`: 캐시(`~/.oaos/cache/bin/<태그>/`, 사용자 도우미 스크립트가 있는 `~/.oaos/bin`과 분리)가 lock과 맞으면 그대로 쓰고, 손상됐으면 다시 받는다 | 구현 | 시험 |
 | B-06 | 체크섬 불일치·https가 아닌 출처(시험 모드의 127.0.0.1 제외)는 **3 BLOCKED**로 멈추고 파일을 남기지 않는다 | 구현 | 시험 |
-| B-07 | lock 없음·대상 미고정·알 수 없는 도구·오프라인·내려받기 실패는 **4**를 돌려준다. 호출하는 쪽은 Shell 구현을 계속 쓴다 | 구현 | 시험 |
+| B-07 | lock 없음·대상 미고정·알 수 없는 도구·오프라인·내려받기 실패는 **4**를 돌려준다. 호출하는 쪽은 Shell 구현을 계속 쓴다. `OAOS_TEST_MODE=1`은 시험 주소(`OAOS_BIN_BASE_URL`)가 없으면 내려받지 않는다(스모크는 네트워크 없이 돈다) | 구현 | 시험 |
 | B-08 | `OAOS_BIN`으로 직접 지정한 실행 파일은 그대로 쓴다(개발·CI용). 실행 파일이 아니면 3 | 구현 | 시험 |
 
 - 시험 `bootstrap/tests/oaos-bin-smoke.sh`는 3-OS CI(Ubuntu·macOS·Windows Git Bash) 레인마다 돈다.

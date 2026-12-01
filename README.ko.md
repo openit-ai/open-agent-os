@@ -105,8 +105,9 @@
 skills/        OAOS와 함께 배포되는 Hermes 스킬 — oaos-bootstrap, oaos-ops, outline-wiki(Project) (+ 옵션: promo-video-generation, higgsfield-media-generation, figma-design-generation, naver-cafe-manager, naver-blog-manager, sketchup-design-generation, vps-youtube-content)
 harness/       설정 파일 템플릿(SOUL/USER/MEMORY/AGENTS) + 시딩 가이드
 editions/      에디션별 안내 페이지 — personal / project / company
-docs/          architecture.md · cookbook.md · faq.md
+docs/          architecture.md · cookbook.md · faq.md · adr/(설계 결정 기록) · spec/(구성 요소별 기능 명세)
 bootstrap/     설치·검증 자동화 — 공용 라이브러리 + 에디션별 검증
+crates/        Rust 도구 — oaos(CLI), oaos-env(Hermes .env 규칙), oaos-portal(Project 포털)
 ```
 
 ## 스킬
@@ -166,7 +167,7 @@ Company 에디션은 이 저장소의 [`editions/company/`](editions/company/)(B
 
 - 범위·설치 흐름·라이선스: [`editions/company/README.md`](editions/company/README.md)
 
-## 아키텍처 한눈에 (v2.0)
+## 아키텍처 한눈에 (v2.3)
 
 ```mermaid
 flowchart TB
@@ -188,6 +189,14 @@ flowchart TB
 
 **현황(2026-11-16):** Company C01~C17 단계(설치 단계·검증기·마이그레이션 001~012)가 `main`에 병합됐고, Company 스모크 전체가 CI의 임시 PostgreSQL 클러스터에서 실행됩니다. 실제 Ubuntu LTS 서버에서의 C01~C17 전체 실행·런타임 read-back이 남아 있어 P2 완료로 판정하지 않습니다.
 
+## 릴리스 바이너리
+
+v2.3.0부터 [릴리스](https://github.com/openit-ai/open-agent-os/releases)마다 미리 빌드한 Rust 도구가 함께 올라갑니다. `oaos`는 Linux x86_64·aarch64(정적 링크), Apple Silicon macOS, Windows x64용이고, `oaos-portal`은 Linux용입니다. `SHA256SUMS`와 빌드 출처 증명도 함께 있습니다.
+
+- 내려받은 파일 확인: `sha256sum -c SHA256SUMS` 또는 `gh attestation verify <파일> --repo openit-ai/open-agent-os`.
+- 설치 도우미(`bootstrap/lib/oaos-bin.sh`)는 저장소에 커밋된 [`bootstrap/oaos-bin.lock`](bootstrap/oaos-bin.lock)의 체크섬과 같을 때만 바이너리를 씁니다. 다르면 설치를 멈추고, 바이너리가 없으면 Shell 구현을 씁니다. Rust 도구 모음을 설치할 필요는 없습니다.
+- Rust를 쓰는 이유와 순서: [ADR 0003](docs/adr/0003-rust-language-transition.md).
+
 ## 라이선스
 
 에디션별로 적용됩니다:
@@ -199,7 +208,7 @@ Copyright (c) 2026 OpenIT Co., Ltd.
 
 ## 문서 색인
 
-- [`docs/architecture.md`](docs/architecture.md) — v2.0 3-에디션 설계(정본)
+- [`docs/architecture.md`](docs/architecture.md) — v2.3 3-에디션 설계(정본) · [`docs/adr/`](docs/adr/README.md) 설계 결정 · [`docs/spec/`](docs/spec/) 기능 명세
 - [`START-HERE.md`](START-HERE.md) — 에이전트용 부트스트랩 절차
 - [`docs/cookbook.md`](docs/cookbook.md) · [`docs/faq.md`](docs/faq.md)
 - [`harness/README.md`](harness/README.md) — 하네스·설정 파일 구성
