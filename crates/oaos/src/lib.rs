@@ -8,6 +8,8 @@
 
 use std::fmt::Write as _;
 
+pub mod state;
+
 pub const NAME: &str = env!("CARGO_PKG_NAME");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -26,6 +28,22 @@ pub enum Command {
     EnvGet {
         key: String,
         file: Option<String>,
+    },
+    /// Print a stage status from the install state file.
+    StateGet {
+        name: String,
+        opts: StateOpts,
+    },
+    /// Record a stage status (validated, atomic write).
+    StateMark {
+        name: String,
+        status: String,
+        detail: String,
+        opts: StateOpts,
+    },
+    /// Exit 0 when the state file is absent or valid JSON, 1 otherwise.
+    StateValidate {
+        opts: StateOpts,
     },
     /// Print every effective `.env` value as a JSON object (sorted keys).
     EnvDump {
@@ -66,6 +84,7 @@ where
             Ok(Command::Version { json })
         }
         Some("env") => parse_env(iter),
+        Some("state") => parse_state(iter),
         Some(other) => Err(UsageError(format!("unknown command: {other}"))),
     }
 }
@@ -101,6 +120,89 @@ fn parse_env<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, Usa
         _ => Err(UsageError(
             "usage: oaos env get KEY [--file PATH] | oaos env dump --json [--file PATH]".into(),
         )),
+    }
+}
+
+/// Options shared by the `state` commands; `None` means "use the environment default".
+#[derive(Debug, PartialEq, Eq, Default, Clone)]
+pub struct StateOpts {
+    pub file: Option<String>,
+    pub edition: Option<String>,
+    pub stages: Option<String>,
+}
+
+impl StateOpts {
+    /// `--file`, else `$OAOS_STATE_FILE`, else `~/.oaos-install/state.json`.
+    pub fn file(&self) -> std::path::PathBuf {
+        if let Some(file) = &self.file {
+            return file.into();
+        }
+        match std::env::var("OAOS_STATE_FILE") {
+            Ok(file) if !file.is_empty() => file.into(),
+            _ => std::path::Path::new(&std::env::var("HOME").unwrap_or_default())
+                .join(".oaos-install/state.json"),
+        }
+    }
+
+    /// `--edition`, else `$OAOS_STATE_EDITION`, else `personal`.
+    pub fn edition(&self) -> String {
+        self.edition
+            .clone()
+            .or_else(|| {
+                std::env::var("OAOS_STATE_EDITION")
+                    .ok()
+                    .filter(|v| !v.is_empty())
+            })
+            .unwrap_or_else(|| "personal".into())
+    }
+
+    /// `--stages`, else `$OAOS_STAGES`, else the Personal list.
+    pub fn stages(&self) -> String {
+        self.stages
+            .clone()
+            .or_else(|| std::env::var("OAOS_STAGES").ok().filter(|v| !v.is_empty()))
+            .unwrap_or_else(|| state::DEFAULT_STAGES.into())
+    }
+}
+
+fn parse_state<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
+    let usage = || {
+        UsageError("usage: oaos state get NAME | mark NAME STATUS [--detail TEXT] | validate  [--file F] [--edition E] [--stages \"A B\"]".into())
+    };
+    let sub = iter.next().ok_or_else(usage)?;
+    let mut opts = StateOpts::default();
+    let mut detail = String::new();
+    let mut positional = Vec::new();
+    while let Some(arg) = iter.next() {
+        let mut value = || {
+            iter.next()
+                .map(str::to_owned)
+                .ok_or_else(|| UsageError(format!("{arg} needs a value")))
+        };
+        match arg {
+            "--file" => opts.file = Some(value()?),
+            "--edition" => opts.edition = Some(value()?),
+            "--stages" => opts.stages = Some(value()?),
+            "--detail" => detail = value()?,
+            other if other.starts_with("--") => {
+                return Err(UsageError(format!("unknown option for state: {other}")));
+            }
+            other => positional.push(other.to_owned()),
+        }
+    }
+    match (sub, positional.as_slice()) {
+        ("get", [name]) => Ok(Command::StateGet {
+            name: name.clone(),
+            opts,
+        }),
+        ("mark", [name, status]) => Ok(Command::StateMark {
+            name: name.clone(),
+            status: status.clone(),
+            detail,
+            opts,
+        }),
+        ("validate", []) => Ok(Command::StateValidate { opts }),
+        _ => Err(usage()),
     }
 }
 
@@ -143,6 +245,12 @@ pub fn help_text() -> String {
                                    prints a secret — capture it, never log it). --file PATH overrides\n  \
                                    $HERMES_HOME/.env. Missing key: exit 1, nothing printed\n  \
          {NAME} env dump --json    Every effective .env value as JSON (read-only; for tests)\n  \
+         {NAME} state get NAME     Stage status from the install state (read-only)\n  \
+         {NAME} state mark NAME STATUS [--detail TEXT]\n  \
+                                   Record a stage status (validated; atomic write; CHANGES the state file)\n  \
+         {NAME} state validate     0 when the state file is absent or valid JSON, 1 otherwise\n  \
+                                   state options: --file F (default $OAOS_STATE_FILE), --edition E,\n  \
+                                   --stages \"A B\" (defaults $OAOS_STATE_EDITION, $OAOS_STAGES)\n  \
          {NAME} help               Print this help (read-only)\n\
          \n\
          No command changes files or services yet. State-changing commands added\n\
@@ -214,6 +322,46 @@ mod tests {
         assert!(parse(["install"]).is_err());
         assert!(parse(["version", "--yaml"]).is_err());
         assert!(parse(["--help", "extra"]).is_err());
+    }
+
+    #[test]
+    fn state_forms() {
+        assert_eq!(
+            parse(["state", "get", "prep"]),
+            Ok(Command::StateGet {
+                name: "prep".into(),
+                opts: StateOpts::default()
+            })
+        );
+        let mark = parse([
+            "state",
+            "mark",
+            "mail",
+            "SKIP",
+            "--detail",
+            "not selected",
+            "--edition",
+            "personal",
+            "--file",
+            "/s.json",
+        ]);
+        assert_eq!(
+            mark,
+            Ok(Command::StateMark {
+                name: "mail".into(),
+                status: "SKIP".into(),
+                detail: "not selected".into(),
+                opts: StateOpts {
+                    file: Some("/s.json".into()),
+                    edition: Some("personal".into()),
+                    stages: None
+                }
+            })
+        );
+        assert!(parse(["state", "mark", "mail"]).is_err());
+        assert!(parse(["state", "get"]).is_err());
+        assert!(parse(["state", "validate", "x"]).is_err());
+        assert!(parse(["state", "get", "a", "--edition"]).is_err());
     }
 
     #[test]

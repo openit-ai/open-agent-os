@@ -69,11 +69,32 @@ oaos_python() {
 # into .editions[<previous .edition>], so no edition's checkpoints are lost.
 oaos_state_edition() { printf '%s' "${OAOS_STATE_EDITION:-personal}"; }
 
+# A verified oaos binary (bootstrap/lib/oaos-bin.sh, loaded with secret.sh) handles the state
+# file when available; the jq / Python versions below stay as the fallback (spec C-01..C-07).
+oaos_state_bin() {
+  local bin
+  declare -F oaos_bin_path >/dev/null 2>&1 || return 4
+  bin=$(oaos_bin_path oaos 2>/dev/null) || return 4
+  # The pinned release may predate `oaos state` (v2.3.0 does): then keep jq / Python.
+  oaos_bin_supports "$bin" state mark || return 4
+  printf '%s\n' "$bin"
+}
+oaos_state_bin_path() {
+  if [[ ${OAOS_PLATFORM:-} == windows-gitbash ]] && declare -F platform_windows_convert_path >/dev/null; then
+    platform_windows_convert_path to-native "$1" || printf '%s' "$1"
+  else printf '%s' "$1"; fi
+}
+
 stage_status() {
   local file edition
   file=$(oaos_state_file)
   edition=$(oaos_state_edition)
   if [[ ! -f $file ]]; then printf 'pending\n'; return; fi
+  local bin
+  if bin=$(oaos_state_bin); then
+    "$bin" state get "$1" --file "$(oaos_state_bin_path "$file")" --edition "$edition"
+    return
+  fi
   if have_cmd jq; then
     jq -r --arg name "$1" --arg edition "$edition" '
       (if ((.edition // "personal") == $edition and .stages != null) then .stages
@@ -108,6 +129,8 @@ state_valid() {
   local file
   file=$(oaos_state_file)
   [[ -e $file ]] || return 0
+  local bin
+  if bin=$(oaos_state_bin); then "$bin" state validate --file "$(oaos_state_bin_path "$file")" >/dev/null 2>&1; return; fi
   if have_cmd jq; then jq -e . "$file" >/dev/null 2>&1; return; fi
   if have_cmd python3 || { declare -F platform_python >/dev/null && platform_python >/dev/null 2>&1; }; then
     oaos_python - "$(oaos_native_path "$file")" >/dev/null 2>&1 <<'PY'
@@ -117,7 +140,9 @@ with open(sys.argv[1], encoding="utf-8") as f:
 PY
     return
   fi
-  return 0
+  # C-07: nothing can parse JSON here, so the file cannot be judged valid.
+  printf 'state_valid: no JSON reader (oaos binary, jq or Python) to check %s\n' "$file" >&2
+  return 3
 }
 
 stage_mark() {
@@ -137,6 +162,16 @@ stage_mark() {
   fi
   file=$(oaos_state_file)
   mkdir -p "$(dirname "$file")"
+  local bin
+  if bin=$(oaos_state_bin); then
+    "$bin" state mark "$name" "$status" --detail "$detail" --file "$(oaos_state_bin_path "$file")" \
+      --edition "$edition" --stages "$stages" || die 'Failed to write state file.'
+    if [[ ${OAOS_PLATFORM:-} == windows-gitbash ]] && declare -F platform_secret_protect >/dev/null; then
+      platform_secret_protect "$file" || return 3
+      platform_secret_check "$file" || return 3
+    fi
+    return 0
+  fi
   tmp=$(mktemp "${file}.tmp.XXXXXX")
   if [[ ${OAOS_PLATFORM:-} == windows-gitbash ]] && declare -F platform_secret_protect >/dev/null; then
     platform_secret_protect "$tmp" || { rm -f -- "$tmp"; return 3; }

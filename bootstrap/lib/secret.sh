@@ -136,7 +136,7 @@ oaos_env_get() {
   oaos_secret_valid_key "$key" || return 1
   env_file=$(oaos_hermes_env_file) || return 1
   [[ -f $env_file ]] || return 1
-  if bin=$(oaos_bin_path oaos 2>/dev/null); then
+  if bin=$(oaos_bin_path oaos 2>/dev/null) && oaos_bin_supports "$bin" env get; then
     native=$env_file
     if [[ ${OAOS_PLATFORM:-} == windows-gitbash ]]; then
       native=$(platform_windows_convert_path to-native "$env_file") || native=$env_file

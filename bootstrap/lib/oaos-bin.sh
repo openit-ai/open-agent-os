@@ -3,6 +3,9 @@
 # Keep syntax compatible with macOS Bash 3.2. Needs platform.sh (os_detect, platform_sha256).
 #
 #   oaos_bin_path NAME     prints the path of a verified binary (NAME: oaos | oaos-portal)
+#   oaos_bin_supports BIN WORDS...
+#                          0 when BIN's help lists "oaos WORDS" — the repository may call
+#                          commands newer than the release pinned in the lock
 #
 # Exit codes: 0 found and verified · 3 BLOCKED (checksum mismatch, insecure source) ·
 # 4 no binary for this platform or release (callers keep the Shell implementation).
@@ -101,4 +104,9 @@ oaos_bin_path() {
     rm -f -- "$tmp"; return 3
   fi
   printf '%s\n' "$cached"
+}
+
+oaos_bin_supports() {
+  local bin=$1; shift
+  "$bin" help 2>/dev/null | grep -Fq "oaos $*"
 }
