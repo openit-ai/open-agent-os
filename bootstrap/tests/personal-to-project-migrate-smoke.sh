@@ -7,6 +7,8 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
+# Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
+export OAOS_BIN_OFFLINE=1
 unset HERMES_HOME
 fail() { printf 'FAIL: %s\n' "$1" >&2; for f in "$temp_root"/*.out "$temp_root"/*.err; do [[ -f $f ]] && { printf -- '--- %s\n' "$f" >&2; cat "$f" >&2; }; done; exit 1; }
 script="$repo_root/bootstrap/migrate/personal-to-project.sh"

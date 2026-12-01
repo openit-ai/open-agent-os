@@ -5,6 +5,8 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
+# Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
+export OAOS_BIN_OFFLINE=1
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA
 export OAOS_TEST_MODE=1 OAOS_TEST_PLATFORM=linux OAOS_ALLOW_FORK=1
 real_python=$(command -v python3)

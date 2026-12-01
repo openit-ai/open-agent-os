@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Install an owner-approved SOUL.md draft from the seeding conversation (harness/seeding.md).
+# Hermes protects SOUL.md and unattended runs deny the write, so the agent saves its draft and
+# the owner applies it with this command: checks, backup, owner-only atomic replace, read-back.
+set -Eeuo pipefail
+
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=bootstrap/lib/common.sh
+. "$repo_root/bootstrap/lib/common.sh"
+# shellcheck source=bootstrap/lib/platform.sh
+. "$repo_root/bootstrap/lib/platform.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: bash bootstrap/bin/oaos-soul-apply [DRAFT]
+
+DRAFT defaults to ~/.oaos/tmp/SOUL.draft.md (where the seeding conversation saves it).
+Refuses a draft that still has {{template}} markers or a secret-like value. Backs up the
+current SOUL.md next to it (SOUL.md.bak-YYYYmmddHHMMSS), writes the draft owner-only, reads
+it back, then removes the draft.
+Exit: 0 applied; 1 draft missing or rejected; 3 blocked (Hermes home unresolved).
+EOF
+}
+
+case ${1:-} in --help|-h) usage; exit 0 ;; esac
+(($# <= 1)) || { usage >&2; exit 1; }
+[[ -n ${HOME:-} ]] || { printf 'HOME is not set.\n' >&2; exit 1; }
+os_detect >/dev/null || exit 3
+home=$(platform_hermes_home) || exit 3
+draft=${1:-$HOME/.oaos/tmp/SOUL.draft.md}
+target="$home/SOUL.md"
+
+[[ -s $draft ]] || { printf 'Draft not found or empty: %s\n' "$draft" >&2; exit 1; }
+content=$(cat "$draft")
+if grep -Fq '{{' <<< "$content"; then
+  printf 'Draft still has {{template}} markers; finish the seeding conversation first.\n' >&2
+  exit 1
+fi
+if grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[^[:space:]"'"'"']{8,}' <<< "$content"; then
+  printf 'Draft contains a secret-like value (content hidden); remove it first.\n' >&2
+  exit 1
+fi
+
+mkdir -p "$home"
+if [[ -e $target ]]; then
+  backup="$target.bak-$(date +%Y%m%d%H%M%S)"
+  cp -p -- "$target" "$backup"
+  [[ $OAOS_PLATFORM == windows-gitbash ]] || chmod 600 "$backup"
+  printf 'Backed up the current SOUL.md to %s\n' "$backup"
+fi
+tmp=$(mktemp "$target.tmp.XXXXXX")
+{ printf '<!-- Seeded %s (harness/seeding.md); owner-approved. Do not store secrets. -->\n' "$(date +%Y-%m-%d)"; printf '%s\n' "$content"; } > "$tmp"
+[[ $OAOS_PLATFORM == windows-gitbash ]] || chmod 600 "$tmp"
+mv -f -- "$tmp" "$target"
+if ! tail -n +2 "$target" | cmp -s - <(printf '%s\n' "$content"); then
+  printf 'Read-back mismatch: %s does not hold the draft.\n' "$target" >&2
+  exit 1
+fi
+rm -f -- "$draft"
+printf 'Applied the SOUL.md draft to %s (read back). Restart the gateway to load it: hermes gateway restart\n' "$target"

@@ -5,6 +5,8 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
+# Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
+export OAOS_BIN_OFFLINE=1
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA
 # Forks run the same smoke; the owner check itself is exercised explicitly below.
 export OAOS_ALLOW_FORK=1
@@ -84,6 +86,34 @@ printf '#!/usr/bin/env bash\n# OAOS: old hook\nexit 0\n' > "$first/data/wiki/.gi
 HOME="$first" PATH="$mirror" bash "$install" --recheck --stage wiki >/dev/null 2>&1 || true
 grep -Fq 'Capture first' "$first/data/wiki/.git/hooks/pre-commit" || fail 'old OAOS pre-commit hook not upgraded'
 printf 'PASS: no-jq first write created ten-stage edition-scoped state, wiki secret hook, pushed bare relay (700), and MEMORY host facts\n'
+
+# The official Hermes installer seeds SOUL.md with its stock identity; only that exact copy is replaced.
+soul_home="$temp_root/soul-home" soul_bin="$temp_root/soul-bin" soul_install="$temp_root/soul-install"
+mkdir -p "$soul_home/.hermes" "$soul_bin" "$soul_install"
+printf 'You are Hermes Agent, built by Nous Research. Be direct.' > "$soul_install/SOUL.md"
+printf '#!/usr/bin/env bash\n[[ $1 == --version ]] && printf "Hermes Agent v0\\nInstall directory: %%s\\n" "%s"\n' "$soul_install" > "$soul_bin/hermes"
+chmod 700 "$soul_bin/hermes"
+cp "$soul_install/SOUL.md" "$soul_home/.hermes/SOUL.md"
+HOME="$soul_home" PATH="$soul_bin:$mirror" bash "$install" --stage harness >/dev/null 2>"$temp_root/soul.err" || fail 'harness with stock SOUL failed'
+grep -Fq '{{AGENT_NAME}}' "$soul_home/.hermes/SOUL.md" || fail 'stock Hermes SOUL.md was not replaced by the OAOS template'
+printf 'Owner wrote this.\n' > "$soul_home/.hermes/SOUL.md"
+HOME="$soul_home" PATH="$soul_bin:$mirror" bash "$install" --stage harness --recheck >/dev/null 2>&1 || fail 'harness recheck failed'
+[[ $(cat "$soul_home/.hermes/SOUL.md") == 'Owner wrote this.' ]] || fail "owner's SOUL.md was overwritten"
+printf 'PASS: stock Hermes SOUL.md is replaced by the template; an owner SOUL.md is preserved\n'
+# The owner applies the seeding draft with oaos-soul-apply: markers and secrets are refused.
+mkdir -p "$soul_home/.oaos/tmp"
+printf '# SOUL\n- Name: {{AGENT_NAME}}\n' > "$soul_home/.oaos/tmp/SOUL.draft.md"
+if HOME="$soul_home" bash "$repo_root/bootstrap/bin/oaos-soul-apply" >/dev/null 2>&1; then fail 'soul-apply accepted template markers'; fi
+printf '# SOUL\napi_key: "sk-THISISATESTSECRETVALUE"\n' > "$soul_home/.oaos/tmp/SOUL.draft.md"
+if HOME="$soul_home" bash "$repo_root/bootstrap/bin/oaos-soul-apply" >/dev/null 2>"$temp_root/soul-secret.err"; then fail 'soul-apply accepted a secret'; fi
+grep -Fq 'THISISATESTSECRETVALUE' "$temp_root/soul-secret.err" && fail 'soul-apply printed the secret'
+printf '# SOUL\n- Name: Koko\n' > "$soul_home/.oaos/tmp/SOUL.draft.md"
+HOME="$soul_home" bash "$repo_root/bootstrap/bin/oaos-soul-apply" >/dev/null 2>&1 || fail 'soul-apply rejected a clean draft'
+grep -Fxq -- '- Name: Koko' "$soul_home/.hermes/SOUL.md" || fail 'soul-apply did not write the draft'
+[[ $(stat -c %a "$soul_home/.hermes/SOUL.md") == 600 ]] || fail 'applied SOUL.md is not 600'
+compgen -G "$soul_home/.hermes/SOUL.md.bak-*" >/dev/null || fail 'soul-apply kept no backup'
+[[ ! -e $soul_home/.oaos/tmp/SOUL.draft.md ]] || fail 'soul-apply left the draft'
+printf 'PASS: oaos-soul-apply refuses markers and secrets, backs up, writes 600, removes the draft\n'
 
 # An existing wiki whose origin is a remote of the owner keeps it; the relay is added as oaos-relay.
 own_remote="$temp_root/own-remote"

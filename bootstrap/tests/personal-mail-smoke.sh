@@ -13,6 +13,8 @@ cleanup() {
 }
 trap cleanup EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
+# Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
+export OAOS_BIN_OFFLINE=1
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA XDG_CONFIG_HOME
 export OAOS_ALLOW_FORK=1
 install="$repo_root/editions/personal/install.sh"

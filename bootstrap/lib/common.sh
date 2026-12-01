@@ -245,7 +245,8 @@ run_root() {
   fi
   if (( EUID == 0 )); then "$@"; return; fi
   if have_cmd sudo && sudo -n true >/dev/null 2>&1; then sudo -n "$@"; return; fi
-  warn 'Root access unavailable; item blocked.'
+  # Name the command so the owner can run it once with sudo, or ask an administrator.
+  warn "Root access unavailable; item blocked: $*"
   return 3
 }
 
