@@ -15,9 +15,9 @@
 | C-02 | 형식: `{edition, updated_at, editions:{<edition>:{updated_at, stages}}, stages}`. 최상위 `stages`는 마지막에 쓴 에디션의 사본이다. 읽을 때는 `edition`이 자기 것일 때만 최상위 `stages`를 쓰고, 아니면 `editions[<edition>].stages`를 쓴다. 쓸 때는 최상위 사본을 먼저 이전 에디션 칸에 접어 넣는다 | `common.sh:60-98, 146-154` | 구현 | 시험(`platform-smoke.sh:339`) |
 | C-03 | 단계 값: `pending`·`done`·`applied`·`verified`·`SKIP`·`blocked`·`failed`. `stage_done`은 `c01`~`c17`이면 `verified`, 나머지는 `done`일 때만 참이다 | `common.sh:100-105, 130` | 구현 | 시험(`platform-smoke.sh:323-331`) |
 | C-04 | 쓰기 검증: 에디션 이름 `[a-z]+`, 선언된 단계(`OAOS_STAGES`)만 허용, 드라이런 중 쓰기 금지, Personal 필수 단계는 `SKIP` 금지, `SKIP`에는 사유가 필요하다 | `common.sh:123-137` | 구현 | 시험(`platform-smoke.sh:329-330`) |
-| C-05 | 원자적 쓰기: 같은 디렉터리에 임시 파일 → 600(W는 ACL) → 내용 작성 → `mv`. W는 이동 뒤 보호를 다시 읽는다 | `common.sh:138-188` | 구현 | 간접. 쓰기 실패 때 원본이 남는지는 **공백** |
-| C-06 | 병합 로직을 `jq` 판과 Python 판 두 벌로 구현한다. `jq`가 있으면 `jq`를 쓴다 | `common.sh:145-183` | 구현 | **공백**: 두 판의 결과가 같은지 검사하지 않는다. CI 러너에는 `jq`가 있어 Python 판은 CI에서 돌지 않는다(추측: 러너 이미지 목록 미확인) |
-| C-07 | `state_valid`: JSON이 아니면 실패. 단, `jq`도 Python도 없으면 검사하지 않고 0(유효)을 돌려준다 | `common.sh:107-121` | **결함(경미)**: 판정할 수 없는 상태를 유효로 처리한다(`common.sh:120`). 그 경우 `stage_status`도 Python을 찾다 실패하므로 피해는 제한적이다 | 시험(정상 경로만, `personal-verify-smoke.sh:303`) |
+| C-05 | 원자적 쓰기: 같은 디렉터리에 임시 파일 → 600(W는 ACL) → 내용 작성 → `mv`. W는 이동 뒤 보호를 다시 읽는다 | `common.sh:138-188` | 구현 | 간접. `oaos state mark`는 임시 파일·fsync·rename으로 쓰고 실패하면 임시 파일만 지운다(단위 시험은 정상 경로) |
+| C-06 | 병합 로직을 `jq` 판과 Python 판 두 벌로 구현한다. `jq`가 있으면 `jq`를 쓴다 | `common.sh:145-183` | 구현(+`oaos state`, 2026-12-01) | 시험(`state-diff.sh`: `jq`·Python·`oaos` 세 판을 같은 무작위 기록 640건으로 대조, CI) |
+| C-07 | `state_valid`: JSON이 아니면 실패. 판정할 도구(검증된 `oaos`·`jq`·Python)가 하나도 없으면 **3**(판정 불가) | `common.sh` | 수정(2026-12-01): 이전에는 0(유효)을 돌려줬다 | 시험(`state-diff.sh`) |
 
 ## 2. 로그와 마스킹
 
@@ -181,3 +181,9 @@
 - `oaos_secret_present`는 `oaos_env_get`과 같은 규칙을 쓴다. 이전에는 아무 줄이나 값이 있으면 "있음"이었는데, Hermes는 마지막 줄을 쓴다(`KEY=v` 다음 `KEY=`면 Hermes에게는 빈 값).
 - **결함 수정(C-22 관련)**: `oaos_secret_set`이 `${`가 든 값을 받아 썼다. Hermes는 따옴표 안에서도 `${NAME}`을 확장하므로 그 값을 그대로 읽을 수 없다. 이제 거부하고 아무것도 쓰지 않는다.
 - 시험: `env-parser-diff.sh`에 Shell 판독 29건(바이너리 경로)과 쓰기 왕복 300건(`${` 포함 132건 거부 확인)을 더했다. 기존 Linux 스모크 9종을 바이너리 경로와 Shell 경로 양쪽으로 통과했다.
+
+## 13. R2 2단계 진행 (2026-12-01)
+
+- `oaos state get NAME` · `state mark NAME STATUS [--detail]` · `state validate`(옵션 `--file`·`--edition`·`--stages`, 기본값은 `OAOS_STATE_FILE`·`OAOS_STATE_EDITION`·`OAOS_STAGES`). 병합 규칙(C-02)·검증(C-03·C-04)은 Shell과 같고, 쓰기는 원자적이다(C-05).
+- `stage_status`·`state_valid`·`stage_mark`는 검증된 바이너리가 있으면 `oaos state`를 쓰고, 없으면 `jq`·Python 판을 쓴다. Windows는 쓰기 뒤 ACL 보호를 다시 적용·확인한다.
+- 시험: `state-diff.sh`(세 판 대조 640건, 거부 44건 일치, 깨진 파일·없는 파일 판정, 판정 도구 없음 = 3). 기존 스모크 9종(Company 2종 포함)을 바이너리 경로와 대체 경로 양쪽으로 통과.

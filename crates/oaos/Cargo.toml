@@ -17,3 +17,4 @@ workspace = true
 
 [dependencies]
 oaos-env = { version = "0.1.0", path = "../oaos-env" }
+serde_json = { version = "1", features = ["preserve_order"] }

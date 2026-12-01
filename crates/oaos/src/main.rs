@@ -13,6 +13,41 @@ fn main() -> ExitCode {
                 None => EXIT_FAIL,
             }
         }
+        Ok(Command::StateGet { name, opts }) => match oaos::state::read(&opts.file()) {
+            Ok(state) => emit(&format!(
+                "{}\n",
+                oaos::state::status(&state, &name, &opts.edition())
+            )),
+            Err(message) => fail(&message),
+        },
+        Ok(Command::StateValidate { opts }) => match oaos::state::read(&opts.file()) {
+            Ok(_) => EXIT_PASS,
+            Err(message) => fail(&message),
+        },
+        Ok(Command::StateMark {
+            name,
+            status,
+            detail,
+            opts,
+        }) => {
+            let file = opts.file();
+            let result = oaos::state::read(&file).and_then(|old| {
+                let now = oaos::state::now_utc();
+                oaos::state::mark(
+                    &old,
+                    &opts.edition(),
+                    &opts.stages(),
+                    &name,
+                    &status,
+                    &detail,
+                    &now,
+                )
+            });
+            match result.and_then(|new| oaos::state::write(&file, &new)) {
+                Ok(()) => EXIT_PASS,
+                Err(message) => fail(&message),
+            }
+        }
         Ok(Command::EnvDump { file }) => emit(&json_object(&oaos_env::read_env(&env_file(
             file.as_deref(),
         )))),
@@ -33,4 +68,9 @@ fn emit(text: &str) -> i32 {
         Ok(()) => EXIT_PASS,
         Err(_) => EXIT_FAIL,
     }
+}
+
+fn fail(message: &str) -> i32 {
+    eprintln!("oaos: {message}");
+    EXIT_FAIL
 }
