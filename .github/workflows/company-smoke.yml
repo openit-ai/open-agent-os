@@ -5,6 +5,10 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+env:
+  # Smoke stays hermetic: no release download (bootstrap/oaos-bin.lock). The release step below opts in.
+  OAOS_BIN_OFFLINE: '1'
+
 jobs:
   company-smoke:
     name: Company/Project smoke (Ubuntu 24.04 + distro PostgreSQL)

@@ -105,8 +105,9 @@ The agent does the reading, the file edits, and the commands. You only handle th
 skills/        Hermes skills shipped with OAOS — oaos-bootstrap, oaos-ops, outline-wiki (Project) (+ optional: promo-video-generation, higgsfield-media-generation, figma-design-generation, naver-cafe-manager, naver-blog-manager, sketchup-design-generation, vps-youtube-content)
 harness/       config file templates (SOUL/USER/MEMORY/AGENTS) + seeding guide
 editions/      Edition landing pages — personal / project / company
-docs/          architecture.md · cookbook.md · faq.md
+docs/          architecture.md · cookbook.md · faq.md · adr/ (design decisions) · spec/ (component specifications)
 bootstrap/     install & verify automation — shared lib + per-edition verify
+crates/        Rust tools — oaos (CLI), oaos-env (Hermes .env rules), oaos-portal (Project portal)
 ```
 
 ## Skills
@@ -166,7 +167,7 @@ The Company edition is in this repository under [`editions/company/`](editions/c
 
 - Scope, setup flow, and licensing: [`editions/company/README.md`](editions/company/README.md)
 
-## Architecture at a glance (v2.0)
+## Architecture at a glance (v2.3)
 
 ```mermaid
 flowchart TB
@@ -188,6 +189,14 @@ Full detail: [`docs/architecture.md`](docs/architecture.md).
 
 **Status (2026-11-16):** Company phases C01–C17 (installer stages, verifiers, migrations 001–012) are merged on `main`, and every Company smoke suite runs in CI against temporary PostgreSQL clusters. P2 is not yet declared done: the full C01–C17 run with runtime read-back on a real Ubuntu LTS server is still pending.
 
+## Release binaries
+
+From v2.3.0 each [release](https://github.com/openit-ai/open-agent-os/releases) carries prebuilt Rust tools: `oaos` for Linux x86_64/aarch64 (static), Apple Silicon macOS and Windows x64, and `oaos-portal` for Linux, with `SHA256SUMS` and build provenance.
+
+- Check a download: `sha256sum -c SHA256SUMS` or `gh attestation verify <file> --repo openit-ai/open-agent-os`.
+- The installer helper (`bootstrap/lib/oaos-bin.sh`) uses a binary only when it matches the checksum committed in [`bootstrap/oaos-bin.lock`](bootstrap/oaos-bin.lock); a mismatch stops the install, and without a binary the Shell implementation is used. You never need a Rust toolchain.
+- Why Rust and in what order: [ADR 0003](docs/adr/0003-rust-language-transition.md).
+
 ## License
 
 Licensing is per edition:
@@ -199,7 +208,7 @@ Copyright (c) 2026 OpenIT Co., Ltd.
 
 ## Documentation index
 
-- [`docs/architecture.md`](docs/architecture.md) — v2.0 three-edition design (canonical)
+- [`docs/architecture.md`](docs/architecture.md) — v2.3 three-edition design (canonical) · [`docs/adr/`](docs/adr/README.md) decisions · [`docs/spec/`](docs/spec/) specifications
 - [`START-HERE.md`](START-HERE.md) — the agent-facing bootstrap procedure
 - [`docs/cookbook.md`](docs/cookbook.md) · [`docs/faq.md`](docs/faq.md)
 - [`harness/README.md`](harness/README.md) — agent configuration files

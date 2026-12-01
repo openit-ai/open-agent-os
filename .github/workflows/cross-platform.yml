@@ -5,6 +5,10 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+env:
+  # Smoke stays hermetic: no release download (bootstrap/oaos-bin.lock). The release step below opts in.
+  OAOS_BIN_OFFLINE: '1'
+
 jobs:
   personal-smoke:
     name: Personal smoke (${{ matrix.os }})
@@ -57,6 +61,21 @@ jobs:
       # docs/spec/oaos-cli.md §11: release binary download and checksum check on every OS lane.
       - name: Run release-binary helper smoke
         run: bash bootstrap/tests/oaos-bin-smoke.sh
+
+      # The published release pinned in bootstrap/oaos-bin.lock: download, verify, run on this OS.
+      - name: Released oaos binary for this OS
+        env:
+          OAOS_BIN_OFFLINE: '0'
+        run: |
+          . bootstrap/lib/platform.sh
+          . bootstrap/lib/oaos-bin.sh
+          os_detect
+          bin=$(oaos_bin_path oaos)
+          "$bin" version --json
+          printf 'KEY = "v a l"\nKEY=last # comment\n' > "$RUNNER_TEMP/t.env"
+          file=$RUNNER_TEMP/t.env
+          [[ $OAOS_PLATFORM == windows-gitbash ]] && file=$(cygpath -w "$file")
+          [[ $("$bin" env get KEY --file "$file") == last ]]
 
       - name: Run OS-applicable subsystem smoke
         run: |
