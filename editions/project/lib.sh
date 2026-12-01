@@ -139,8 +139,9 @@ PY
 project_gateway_running() {
   local status
   status=$(hermes gateway status 2>/dev/null || true)
-  grep -Ei 'not running|inactive|stopped' >/dev/null <<< "$status" && return 1
-  grep -Ei 'Gateway is running|gateway service is running' >/dev/null <<< "$status"
+  # Shared verdict-line parser (bootstrap/lib/platform.sh): journal "Stopped ..." lines
+  # after a restart must not read as a stopped gateway.
+  platform_gateway_status_text_running "$status"
 }
 
 # Project ports and the package/unit that legitimately owns each.

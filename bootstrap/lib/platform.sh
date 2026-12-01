@@ -197,14 +197,32 @@ platform_linux_gateway_install() {
   if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info 'Would install Hermes gateway.'; return 0; fi
   hermes gateway install --start-on-login --start-now >/dev/null
 }
+# Hermes prints its own verdict line on every OS (Hermes 0.23):
+#   Linux   "✓ User gateway service is running" (older: "✓ Gateway is running") / "✗ User gateway service is stopped"
+#   macOS   "✓ Gateway is supervised by launchd (PID n)", "✓ Detached fallback process is running (PID n)"
+#   Windows "✓ Gateway process running (PID: n)" / "✗ No gateway process detected"
+# Only those anchored lines decide; systemctl journal lines (for example "Stopped ..." after a
+# restart) and Task Scheduler fields must not. Older Hermes without verdict lines falls back
+# to the word match.
+platform_gateway_status_text_running() {
+  local status=$1
+  if printf '%s\n' "$status" | grep -Ei '^✗ .*(gateway service is stopped|not loaded|not installed|no gateway process|no fallback process|not running)' >/dev/null; then
+    return 1
+  fi
+  if printf '%s\n' "$status" | grep -Ei '^✓ .*(gateway (service )?is running|supervised by launchd \(PID [0-9]+\)|fallback process is running \(PID [0-9]+\)|gateway process running \(PID:? [0-9]+)' >/dev/null; then
+    return 0
+  fi
+  if printf '%s\n' "$status" | grep -E '^(✓|✗|⚠) ' >/dev/null; then return 1; fi
+  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null || return 1
+  ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped|not supervising' >/dev/null
+}
+
 platform_linux_gateway_status() {
   platform_linux platform_gateway_status || return 3
   [[ -f $HOME/.config/systemd/user/hermes-gateway.service ]] || return 1
   local status
   status=$(hermes gateway status 2>/dev/null) || return 1
-  # "not running" / "inactive" contain the positive words, so reject them explicitly.
-  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null || return 1
-  ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped' >/dev/null
+  platform_gateway_status_text_running "$status"
 }
 platform_linux_gateway_service_present() {
   platform_linux platform_gateway_service_present || return 3
@@ -234,12 +252,15 @@ platform_linux_chat_probe() {
   python3 - <<'PY'
 import subprocess
 try:
-    result = subprocess.run(['hermes', 'chat', '-q', 'Reply with exactly: OK'],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=30, check=False)
+    # -Q prints only the reply; without it the banner and provider errors can contain "OK".
+    result = subprocess.run(['hermes', 'chat', '-Q', '-q', 'Reply with exactly: OK'],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=60, check=False)
 except (OSError, subprocess.TimeoutExpired):
     raise SystemExit(1)
-raise SystemExit(0 if b'OK' in result.stdout else 1)
+lines = [line.strip().strip('.!').upper() for line in result.stdout.decode('utf-8', 'replace').splitlines()]
+# A refused request (unknown model, bad key) exits non-zero with an explanation, never a bare OK line.
+raise SystemExit(0 if result.returncode == 0 and 'OK' in lines else 1)
 PY
 }
 
@@ -375,8 +396,7 @@ platform_macos_gateway_install() {
 platform_macos_gateway_status() {
   local status
   status=$(hermes gateway status 2>/dev/null) || return 1
-  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null || return 1
-  ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped' >/dev/null
+  platform_gateway_status_text_running "$status"
 }
 platform_macos_gateway_service_present() { platform_macos_gateway_autostart registered; }
 platform_macos_gateway_autostart() {
@@ -522,15 +542,14 @@ platform_windows_gateway_install() {
 }
 platform_windows_gateway_status() {
   local status
-  status=$(hermes gateway status 2>/dev/null) || return 1
-  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null || return 1
-  ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped' >/dev/null
+  status=$(hermes gateway status 2>/dev/null | tr -d '\r') || return 1
+  platform_gateway_status_text_running "$status"
 }
 platform_windows_gateway_service_present() { platform_windows_gateway_autostart registered; }
 platform_windows_gateway_autostart() {
   local action=${1:-check} status task
   [[ $action == registered || $action == check || $action == ensure ]] || return 1
-  status=$(hermes gateway status 2>/dev/null) || return 3
+  status=$(hermes gateway status 2>/dev/null | tr -d '\r') || return 3
   task=$(printf '%s\n' "$status" | sed -n 's/.*\(Hermes_Gateway[^[:space:]]*\).*/\1/p' | awk 'NR==1 {print}')
   task=${task:-Hermes_Gateway}
   task=${task%:}
@@ -558,12 +577,15 @@ platform_portable_chat_probe() {
   "$python" - <<'PY'
 import subprocess
 try:
-    result = subprocess.run(['hermes', 'chat', '-q', 'Reply with exactly: OK'],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=30, check=False)
+    # -Q prints only the reply; without it the banner and provider errors can contain "OK".
+    result = subprocess.run(['hermes', 'chat', '-Q', '-q', 'Reply with exactly: OK'],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=60, check=False)
 except (OSError, subprocess.TimeoutExpired):
     raise SystemExit(1)
-raise SystemExit(0 if b'OK' in result.stdout else 1)
+lines = [line.strip().strip('.!').upper() for line in result.stdout.decode('utf-8', 'replace').splitlines()]
+# A refused request (unknown model, bad key) exits non-zero with an explanation, never a bare OK line.
+raise SystemExit(0 if result.returncode == 0 and 'OK' in lines else 1)
 PY
 }
 platform_portable_backup_prune() {
@@ -648,7 +670,8 @@ platform_linux_listeners() {
 }
 platform_macos_listeners() {
   command -v lsof >/dev/null 2>&1 || return 3
-  lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}'
+  # lsof exits 1 when nothing listens; that is an empty answer, not a tool failure.
+  { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null || true; } | awk 'NR > 1 {print $9}'
 }
 platform_windows_listeners() {
   command -v netstat >/dev/null 2>&1 || return 3

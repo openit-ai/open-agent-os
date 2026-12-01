@@ -60,6 +60,7 @@ cleanup_verify_temp() {
 trap cleanup_verify_temp EXIT
 config_value() { hermes config get --raw "$1" 2>/dev/null || true; }
 have_hermes=0
+oaos_hermes_path
 have_cmd hermes && have_hermes=1
 
 # 1: Never print doctor output; it may contain configuration details.
@@ -210,8 +211,11 @@ else record 'Hermes .env protected' FAIL 'Hermes .env is readable by others or o
 
 # 15: config.yaml may reference ${VARS} but must not hold raw secrets.
 config_yaml="$hermes_home/config.yaml"
+# Commented lines are Hermes' own examples ("your-api-key-here"), not stored secrets.
+config_live=''
+[[ -f $config_yaml ]] && config_live=$(grep -Ev '^[[:space:]]*#' "$config_yaml" || true)
 if [[ ! -f $config_yaml ]]; then record 'Config secret-free' FAIL 'config.yaml is absent'
-elif grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?[^[:space:]"'"'"'$][^[:space:]"'"'"']{7,}' "$config_yaml"; then
+elif grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?[^[:space:]"'"'"'$][^[:space:]"'"'"']{7,}' <<< "$config_live"; then
   record 'Config secret-free' FAIL 'Secret-like value found in config.yaml (content hidden); move it to the .env'
 else record 'Config secret-free' PASS 'No secret-like values in config.yaml'; fi
 

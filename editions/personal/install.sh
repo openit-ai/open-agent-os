@@ -10,6 +10,7 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$repo_root/bootstrap/lib/secret.sh"
 # shellcheck source=bootstrap/lib/mail.sh
 . "$repo_root/bootstrap/lib/mail.sh"
+oaos_hermes_path
 
 stages=(prep hermes llm telegram gateway wiki harness cron mail verify)
 export OAOS_STATE_EDITION=personal
@@ -186,6 +187,7 @@ do_hermes() {
   fi
   platform_install_hermes "$installer" || return $?
   hash -r
+  oaos_hermes_path
   if ! have_cmd hermes || ! hermes --version >/dev/null 2>&1; then
     warn 'Hermes is not on PATH after installation; open a new shell.'
     return 3
@@ -262,29 +264,48 @@ do_gateway() {
   platform_gateway_status || return 3
 }
 
-install_wiki_hook() {
-  local hook="$1/.git/hooks/pre-commit" tmp
+# install_oaos_hook WIKI NAME: writes the OAOS hook body from stdin. A hook OAOS wrote
+# earlier (it carries the "# OAOS:" marker) is upgraded; anyone else's hook is preserved.
+install_oaos_hook() {
+  local hook="$1/.git/hooks/$2" tmp
   mkdir -p "$1/.git/hooks"
   tmp=$(mktemp "$hook.tmp.XXXXXX")
-  cat > "$tmp" <<'HOOK'
+  cat > "$tmp"
+  if [[ -e $hook ]]; then
+    if cmp -s "$tmp" "$hook"; then rm -f -- "$tmp"; return 0; fi
+    if ! grep -q '^# OAOS:' "$hook" 2>/dev/null; then
+      rm -f -- "$tmp"
+      warn "Wiki already has a different $2 hook; preserving it (OAOS $2 hook not installed)."
+      return 0
+    fi
+  fi
+  chmod 700 "$tmp"
+  mv -f -- "$tmp" "$hook"
+}
+
+install_wiki_hook() {
+  install_oaos_hook "$1" pre-commit <<'HOOK'
 #!/usr/bin/env bash
 # OAOS: block commits that add secret-like values. Keep patterns in sync with
 # bootstrap/lib/common.sh redact. Bypass only after review: git commit --no-verify.
 set -euo pipefail
-if git diff --cached -U0 --no-color | grep -E '^\+' | grep -Ev '^\+\+\+ ' |
-   grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|Bearer[[:space:]]+[A-Za-z0-9._~+/=-]{8,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[^[:space:]"'"'"']{8,}'; then
+# Capture first: under pipefail "| grep -q" can lose a match when grep exits early.
+added=$(git diff --cached -U0 --no-color | grep -E '^\+' | grep -Ev '^\+\+\+ ' || true)
+if grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|Bearer[[:space:]]+[A-Za-z0-9._~+/=-]{8,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[^[:space:]"'"'"']{8,}' <<< "$added"; then
   printf 'BLOCKED: staged changes contain a secret-like value; remove it before committing.\n' >&2
   exit 1
 fi
 HOOK
-  if [[ -e $hook ]]; then
-    if cmp -s "$tmp" "$hook"; then rm -f -- "$tmp"; return 0; fi
-    rm -f -- "$tmp"
-    warn 'Wiki already has a different pre-commit hook; preserving it (secret check not installed).'
-    return 0
-  fi
-  chmod 700 "$tmp"
-  mv -- "$tmp" "$hook"
+  install_oaos_hook "$1" post-commit <<'HOOK'
+#!/usr/bin/env bash
+# OAOS: keep the local relay (git config oaos.relayRemote) current after every commit,
+# so other machines and verify see the agent's wiki edits without waiting for the daily
+# backup. Best effort: a failed push never fails the commit; the daily backup retries.
+remote=$(git config --get oaos.relayRemote 2>/dev/null) || exit 0
+branch=$(git symbolic-ref --short -q HEAD) || exit 0
+git push -q "$remote" "$branch" >/dev/null 2>&1 || true
+exit 0
+HOOK
 }
 
 # The wiki's relay is a local bare repository (default ~/data/wiki.git, owner-only). The
@@ -336,6 +357,7 @@ ensure_wiki_relay() {
     return 3
   fi
   git -C "$relay_native" symbolic-ref HEAD "refs/heads/$branch"
+  git -C "$wiki_native" config oaos.relayRemote "$remote"
 }
 
 do_wiki() {
@@ -402,7 +424,8 @@ do_harness() {
   local home name target facts
   home=$(platform_hermes_home)
   [[ -n $home && $home == /* ]] || { warn 'Hermes home could not be resolved; harness not written.'; return 3; }
-  mkdir -p "$home/memories"
+  # The profile and notes hold personal facts: owner-only like the files Hermes rewrites (600).
+  private_dir "$home/memories"
   facts=$(memory_facts "$home")
   for name in SOUL USER MEMORY; do
     if [[ $name == SOUL ]]; then target="$home/SOUL.md"; else target="$home/memories/$name.md"; fi
@@ -419,6 +442,7 @@ do_harness() {
         cat "$repo_root/harness/templates/$name.md"
       fi
     } > "$target"
+    [[ $OAOS_PLATFORM == windows-gitbash ]] || chmod 600 "$target"
   done
   info 'Credential typing stays vault-only (upstream default). Owner opt-in: bash editions/personal/computer-use-policy.sh enable — see docs/computer-use-credential-typing.md.'
 }
@@ -496,10 +520,11 @@ write_watchdog_script() {
   hermes_bin=$(command -v hermes)
   printf '#!/usr/bin/env bash\n# OAOS gateway watchdog, run by an OS timer (not Hermes cron, which lives in the gateway).\nset -Eeuo pipefail\n'
   printf 'hermes=%q\n' "$hermes_bin"
+  # The watchdog runs without the repository, so it carries the shared parser with it.
+  declare -f platform_gateway_status_text_running
   cat <<'EOF'
-status=$("$hermes" gateway status 2>/dev/null || true)
-if printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null &&
-   ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped' >/dev/null; then
+status=$("$hermes" gateway status 2>/dev/null | tr -d '\r' || true)
+if platform_gateway_status_text_running "$status"; then
   exit 0
 fi
 "$hermes" gateway start

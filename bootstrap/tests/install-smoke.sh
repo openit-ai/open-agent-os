@@ -59,11 +59,30 @@ PY
 [[ $(git -C "$first/data/wiki" remote get-url origin) == "$first/data/wiki.git" ]] || fail 'wiki origin is not the relay'
 [[ $(git --git-dir="$first/data/wiki.git" rev-parse main) == $(git -C "$first/data/wiki" rev-parse HEAD) ]] || fail 'relay does not hold the seed commit'
 grep -Fq 'Host runs Linux' "$first/.hermes/memories/MEMORY.md" || fail 'MEMORY host facts not filled'
+for file in "$first/.hermes/SOUL.md" "$first/.hermes/memories/USER.md" "$first/.hermes/memories/MEMORY.md"; do
+  [[ $(stat -c %a "$file") == 600 ]] || fail "harness file is not owner-only: $file"
+done
+[[ $(stat -c %a "$first/.hermes/memories") == 700 ]] || fail 'memories directory is not 700'
 ! grep -Fq '{{host' "$first/.hermes/memories/MEMORY.md" || fail 'MEMORY host placeholder left'
 printf 'sk-THISISATESTSECRETVALUE\n' > "$first/data/wiki/leak.md"
 git -C "$first/data/wiki" add leak.md
 if git -C "$first/data/wiki" -c user.name=T -c user.email=t@localhost commit -qm leak >/dev/null 2>&1; then fail 'wiki hook accepted a secret'; fi
 git -C "$first/data/wiki" rm -q --cached leak.md && rm -f "$first/data/wiki/leak.md"
+# A large diff must not hide a secret behind an early-exiting grep (pipefail/SIGPIPE).
+seq 1 200000 > "$first/data/wiki/bulk.md"; printf 'sk-THISISATESTSECRETVALUE\n' >> "$first/data/wiki/bulk.md"
+git -C "$first/data/wiki" add bulk.md
+if git -C "$first/data/wiki" -c user.name=T -c user.email=t@localhost commit -qm bulk >/dev/null 2>&1; then fail 'wiki hook accepted a secret in a large diff'; fi
+git -C "$first/data/wiki" rm -q --cached bulk.md && rm -f "$first/data/wiki/bulk.md"
+# An agent's commit reaches the relay at once (post-commit), not only at the daily backup.
+[[ -x $first/data/wiki/.git/hooks/post-commit ]] || fail 'wiki post-commit relay hook absent'
+printf 'note\n' > "$first/data/wiki/note.md"
+git -C "$first/data/wiki" add note.md
+git -C "$first/data/wiki" -c user.name=T -c user.email=t@localhost commit -qm note >/dev/null 2>&1 || fail 'wiki note commit failed'
+[[ $(git --git-dir="$first/data/wiki.git" rev-parse main) == $(git -C "$first/data/wiki" rev-parse HEAD) ]] || fail 'post-commit did not push the relay'
+# An older OAOS hook is upgraded on rerun; an owner's own hook is preserved.
+printf '#!/usr/bin/env bash\n# OAOS: old hook\nexit 0\n' > "$first/data/wiki/.git/hooks/pre-commit"
+HOME="$first" PATH="$mirror" bash "$install" --recheck --stage wiki >/dev/null 2>&1 || true
+grep -Fq 'Capture first' "$first/data/wiki/.git/hooks/pre-commit" || fail 'old OAOS pre-commit hook not upgraded'
 printf 'PASS: no-jq first write created ten-stage edition-scoped state, wiki secret hook, pushed bare relay (700), and MEMORY host facts\n'
 
 # An existing wiki whose origin is a remote of the owner keeps it; the relay is added as oaos-relay.
@@ -143,7 +162,10 @@ case $1:${2:-} in
       --raw:model) [[ $MOCK_LLM_CASE == no_model ]] || printf 'configured-model\n' ;;
       --raw:OPENCODE_GO_API_KEY) printf '%s\n' "$MOCK_LLM_SECRET" ;;
     esac ;;
-  chat:-q) printf 'chat\n' >> "$MOCK_LLM_CHAT"; [[ $MOCK_LLM_CASE == probe_ok ]] && printf 'OK\n' ;;
+  chat:-Q) printf 'chat\n' >> "$MOCK_LLM_CHAT"
+    # A refused request still echoes text containing "OK" (V1 MacBook, 2026-12-01: unknown model).
+    if [[ $MOCK_LLM_CASE == probe_ok ]]; then printf 'OK\n'
+    else printf 'Query: Reply with exactly: OK\nProvider said: HTTP 400: Model claude-opus-4.6 isn'"'"'t included in OpenCode Go.\n'; exit 1; fi ;;
   *) exit 1 ;;
 esac
 SH
