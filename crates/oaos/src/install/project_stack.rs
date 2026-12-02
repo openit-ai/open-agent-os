@@ -351,9 +351,16 @@ fn dpkg_arch(ctx: &Ctx) -> String {
         .text()
 }
 
+#[cfg(unix)]
 fn executable(path: &str) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+/// Project is Ubuntu-only; the Windows build of `oaos` still compiles this module.
+#[cfg(not(unix))]
+fn executable(path: &str) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file())
 }
 
 const MM_DROPIN: &str = "[Unit]\nAfter=postgresql.service\nRequires=postgresql.service\n";
