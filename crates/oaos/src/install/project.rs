@@ -43,12 +43,8 @@ pub fn run(ctx: &Ctx, opts: &Opts, stage: &str) -> i32 {
         "team" => code(team(ctx)),
         "portal" => code(portal(ctx)),
         "gateway" => code(gateway(ctx)),
-        "verify" => {
-            ctx.cmd("bash")
-                .arg(format!("{}/bootstrap/verify/project-verify.sh", ctx.repo))
-                .run()
-                .code
-        }
+        // The Rust verifier directly (`oaos verify project`, §20); same rows and exit codes.
+        "verify" => super::verifier_project::project(ctx, &[]),
         _ => 1,
     }
 }
@@ -275,7 +271,7 @@ fn secret_set_stdin(ctx: &Ctx, key: &str, value: &str) -> i32 {
 }
 
 /// `oaos_secret_present KEY`
-fn secret_present(ctx: &Ctx, key: &str) -> bool {
+pub(super) fn secret_present(ctx: &Ctx, key: &str) -> bool {
     env_get(ctx, key).is_some()
 }
 
@@ -335,7 +331,7 @@ pub fn native_installed(ctx: &Ctx, package: &str) -> bool {
 }
 
 /// `project_gateway_running`: `hermes gateway status` reports a running gateway.
-fn gateway_running(ctx: &Ctx) -> bool {
+pub(super) fn gateway_running(ctx: &Ctx) -> bool {
     let status = ctx
         .cmd("hermes")
         .args(["gateway", "status"])
@@ -385,7 +381,7 @@ const PORTS: [(&str, &str); 7] = [
 ];
 
 /// `project_host_facts`: "cpus mem_kib disk_kib" (disk = size of /).
-fn host_facts(ctx: &Ctx) -> String {
+pub(super) fn host_facts(ctx: &Ctx) -> String {
     if ctx.var_is("OAOS_TEST_MODE", "1")
         && let Some(facts) = ctx.var("OAOS_TEST_HOST_FACTS")
     {
@@ -409,7 +405,7 @@ fn host_facts(ctx: &Ctx) -> String {
 }
 
 /// `project_capacity`: (level, summary, below-recommendation, below-minimum).
-fn capacity(facts: &str) -> Option<(&'static str, String, String, String)> {
+pub(super) fn capacity(facts: &str) -> Option<(&'static str, String, String, String)> {
     let fields: Vec<&str> = facts.split_whitespace().collect();
     let [cpus, mem, disk] = fields.as_slice() else {
         return None;
@@ -1502,7 +1498,7 @@ fn mattermost_api(ctx: &Ctx) -> String {
 }
 
 /// Python truthiness of a JSON value (absent counts as false).
-fn truthy(value: Option<&Value>) -> bool {
+pub(super) fn truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
@@ -1514,7 +1510,7 @@ fn truthy(value: Option<&Value>) -> bool {
 }
 
 /// Python `str()` of a JSON value.
-fn py_str(value: &Value) -> String {
+pub(super) fn py_str(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
         Value::Bool(true) => "True".into(),
@@ -1530,7 +1526,7 @@ fn mm_id(text: &str) -> bool {
 }
 
 /// The token must belong to a bot account without the system_admin role.
-fn mattermost_bot_check(ctx: &Ctx, token: &str) -> Result<String, String> {
+pub(super) fn mattermost_bot_check(ctx: &Ctx, token: &str) -> Result<String, String> {
     let url = format!("{}/api/v4/users/me", mattermost_api(ctx));
     let (body, status) = api(ctx, "GET", &url, token, "")
         .ok_or_else(|| "network error or invalid token characters".to_owned())?;
@@ -1552,13 +1548,13 @@ fn mattermost_bot_check(ctx: &Ctx, token: &str) -> Result<String, String> {
 }
 
 /// Mattermost user IDs are 26 lowercase alphanumerics, comma-separated.
-fn valid_mattermost_ids(ids: &str) -> bool {
+pub(super) fn valid_mattermost_ids(ids: &str) -> bool {
     let compact: String = ids.chars().filter(|c| !c.is_whitespace()).collect();
     MM_IDS.is_match(&compact)
 }
 
 /// Every allowlisted ID must exist.
-fn mattermost_ids_exist(ctx: &Ctx, token: &str, ids: &str) -> Result<String, String> {
+pub(super) fn mattermost_ids_exist(ctx: &Ctx, token: &str, ids: &str) -> Result<String, String> {
     let ids: String = ids.chars().filter(|c| !c.is_whitespace()).collect();
     let json = format!("[\"{}\"]", ids.replace(',', "\",\""));
     let url = format!("{}/api/v4/users/ids", mattermost_api(ctx));
@@ -1591,7 +1587,7 @@ fn mattermost_ids_exist(ctx: &Ctx, token: &str, ids: &str) -> Result<String, Str
 
 /// The Outline token must belong to the AI-agent account whose email is the G9 bot mailbox,
 /// and that account must not be a workspace admin.
-fn outline_agent_check(ctx: &Ctx, token: &str, mailbox: &str) -> Result<String, String> {
+pub(super) fn outline_agent_check(ctx: &Ctx, token: &str, mailbox: &str) -> Result<String, String> {
     let url = format!(
         "{}/api/auth.info",
         ctx.var("OAOS_OUTLINE_API")
@@ -1972,7 +1968,7 @@ fn portal_unit_render(ctx: &Ctx) -> Result<String, i32> {
 }
 
 /// `project_portal_health`: "apply=on|off" when the loopback service answers.
-fn portal_health(ctx: &Ctx) -> Option<String> {
+pub(super) fn portal_health(ctx: &Ctx) -> Option<String> {
     let done = ctx
         .cmd("curl")
         .args([

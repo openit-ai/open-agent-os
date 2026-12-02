@@ -84,6 +84,10 @@ jobs:
         run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/project-install-diff.sh < /dev/null
       - name: personal-to-project — oaos and the Shell script agree
         run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/migrate-diff.sh < /dev/null
+      # docs/spec/oaos-cli.md §20: `oaos verify personal|project` and the Shell verifiers agree
+      # (table, JSON, exit code, log, files, external calls; Personal on Linux, macOS, Windows lanes).
+      - name: Verifiers — oaos and the Shell verifiers agree
+        run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/verify-diff.sh < /dev/null
       - name: Smoke with the Python implementation (Rust reads its database)
         run: OAOS_PORTAL_IMPL=python OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
 

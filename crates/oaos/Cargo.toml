@@ -25,4 +25,4 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "process"] }
+rustix = { version = "1", default-features = false, features = ["std", "process", "fs"] }

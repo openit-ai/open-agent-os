@@ -15,6 +15,22 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=editions/project/lib.sh
 . "$repo_root/editions/project/lib.sh"
 
+# The Rust verifier (`oaos verify project`, docs/spec/oaos-cli.md §20) runs every check the
+# same way. Use it when a verified binary has that command; otherwise this Shell code runs.
+# OAOS_VERIFY_SHELL=1 keeps this Shell code (comparison tests). Keep syntax compatible with
+# macOS Bash 3.2.
+oaos_verify_delegate() {
+  local bin
+  [[ ${OAOS_VERIFY_SHELL:-0} != 1 ]] || return 0
+  os_detect >/dev/null 2>&1 || return 0
+  bin=$(oaos_bin_for verify project 2>/dev/null) || return 0
+  [[ -n $bin ]] || return 0
+  OAOS_REPO_ROOT=$repo_root
+  export OAOS_REPO_ROOT
+  exec "$bin" verify project ${1+"$@"}
+}
+oaos_verify_delegate ${1+"$@"}
+
 json=0
 offline=0
 confirmed=' '
@@ -153,11 +169,13 @@ if [[ -d $home/data/wiki/.git ]] && git -C "$home/data/wiki" log -1 --format=%h 
 else record 'Wiki repository' FAIL 'Wiki git repository or seed commit absent'; fi
 
 config_files=("$hermes_home/SOUL.md" "$hermes_home/memories/USER.md" "$hermes_home/memories/MEMORY.md")
-missing=0
-for file in "${config_files[@]}"; do [[ -f $file ]] || missing=1; done
+missing=0 unreadable=0
+for file in "${config_files[@]}"; do [[ -f $file ]] || missing=1; [[ -r $file ]] || unreadable=1; done
 config_native=()
 for file in "${config_files[@]}"; do config_native+=("$(oaos_native_path "$file")"); done
 if ((missing)); then record 'Harness files' FAIL 'SOUL, USER, or MEMORY file absent'
+# An unreadable file cannot be scanned (and `cat` under pipefail would end the run).
+elif ((unreadable)); then record 'Harness files' FAIL 'SOUL, USER, or MEMORY file is unreadable; secret scan not run'
 elif harness_hits=$(oaos_secret_scan "${config_native[@]}" || cat "${config_files[@]}" | { grep -Ec '(sk-|ghp_)[A-Za-z0-9_-]+|[0-9]{8,10}:[A-Za-z0-9_-]{35,}' || true; }) &&
      [[ $harness_hits != 0 ]]; then
   record 'Harness files' FAIL 'Secret-like value found in a harness file (content hidden)'
@@ -207,8 +225,10 @@ else record 'Hermes .env protected' FAIL 'Hermes .env is readable by others or o
 config_yaml="$hermes_home/config.yaml"
 # Commented lines are Hermes' own examples ("your-api-key-here"), not stored secrets.
 config_live=''
-[[ -f $config_yaml ]] && config_live=$(grep -Ev '^[[:space:]]*#' "$config_yaml" || true)
+[[ -f $config_yaml && -r $config_yaml ]] && config_live=$(grep -Ev '^[[:space:]]*#' "$config_yaml" || true)
 if [[ ! -f $config_yaml ]]; then record 'Config secret-free' FAIL 'config.yaml is absent'
+# An unreadable config.yaml is not secret-free: it was never scanned.
+elif [[ ! -r $config_yaml ]]; then record 'Config secret-free' FAIL 'config.yaml is unreadable; secret scan not run'
 elif cfg_hits=$(oaos_secret_scan --ignore-comments "$(oaos_native_path "$config_yaml")" || { if grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?[^[:space:]"'"'"'$][^[:space:]"'"'"']{7,}' <<< "$config_live"; then echo 1; else echo 0; fi; }) &&
      [[ $cfg_hits != 0 ]]; then
   record 'Config secret-free' FAIL 'Secret-like value found in config.yaml (content hidden); move it to the .env'
@@ -370,6 +390,8 @@ if [[ -z $mm_token ]]; then record 'Mattermost bot' FAIL 'MATTERMOST_TOKEN is no
 elif result=$(project_mattermost_bot_check "$mm_token"); then record 'Mattermost bot' PASS "Token authenticated: $result"
 else record 'Mattermost bot' FAIL "Token rejected: $result"; fi
 mm_users=$(project_env_get MATTERMOST_ALLOWED_USERS || true)
+# Without a bot token the reason is "no bot token", not an earlier check's result.
+result=''
 if [[ -z $mm_users ]] || ! project_valid_mattermost_ids "$mm_users"; then
   record 'Mattermost allowlist' FAIL 'MATTERMOST_ALLOWED_USERS is missing or not a list of Mattermost user IDs'
 elif [[ -n $mm_token ]] && result=$(project_mattermost_ids_exist "$mm_token" "$mm_users"); then

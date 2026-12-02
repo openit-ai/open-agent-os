@@ -142,7 +142,8 @@ jobs:
             bootstrap/tests/personal-mail-smoke.sh \
             bootstrap/tests/personal-to-project-migrate-smoke.sh \
             bootstrap/tests/project-install-diff.sh \
-            bootstrap/tests/migrate-diff.sh
+            bootstrap/tests/migrate-diff.sh \
+            bootstrap/tests/verify-diff.sh
 
       - name: ShellCheck Company edition shell files
         if: runner.os == 'Linux'
