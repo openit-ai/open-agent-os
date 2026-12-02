@@ -5,6 +5,8 @@ temp_root=$(mktemp -d)
 outline_mock_pid=''
 trap '[[ -z $outline_mock_pid ]] || kill "$outline_mock_pid" 2>/dev/null; rm -rf -- "$temp_root"' EXIT
 for name in ${!OAOS_@} ${!OUTLINE_@}; do unset "$name"; done
+# SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
+if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
 unset HERMES_HOME SSH_CONNECTION
 # Forks run the same smoke; the owner check itself is exercised explicitly below.
 export OAOS_ALLOW_FORK=1

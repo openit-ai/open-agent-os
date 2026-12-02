@@ -78,6 +78,10 @@ pub enum Command {
     },
     /// The Personal installer with its own options (`editions/personal/install.sh`).
     InstallPersonal(Vec<String>),
+    /// The Project installer with its own options (`editions/project/install.sh`).
+    InstallProject(Vec<String>),
+    /// `bootstrap/migrate/personal-to-project.sh` with its own options.
+    MigratePersonalToProject(Vec<String>),
     /// Count secret-like values in files, directories or `-` (stdin); never print them.
     ScanSecrets {
         paths: Vec<String>,
@@ -144,8 +148,19 @@ where
         Some("install") => match iter.next() {
             // The installer parses its own options (same messages as install.sh).
             Some("personal") => Ok(Command::InstallPersonal(iter.map(str::to_owned).collect())),
+            Some("project") => Ok(Command::InstallProject(iter.map(str::to_owned).collect())),
             _ => Err(UsageError(
-                "usage: oaos install personal [OPTIONS] (oaos install personal --help)".into(),
+                "usage: oaos install personal|project [OPTIONS] (oaos install EDITION --help)"
+                    .into(),
+            )),
+        },
+        Some("migrate") => match iter.next() {
+            // The migrations parse their own options (same messages as the Shell scripts).
+            Some("personal-to-project") => Ok(Command::MigratePersonalToProject(
+                iter.map(str::to_owned).collect(),
+            )),
+            _ => Err(UsageError(
+                "usage: oaos migrate personal-to-project [OPTIONS]".into(),
             )),
         },
         Some("verify") => match (iter.next(), iter.next(), iter.next()) {
@@ -455,6 +470,13 @@ pub fn help_text() -> String {
                                    [--reverify] [--timezone Area/City] [--skip-verify] [--help]\n  \
                                    The Personal installer (editions/personal/install.sh, which\n  \
                                    delegates here); CHANGES the system unless --dry-run\n  \
+         {NAME} install project [--dry-run] [--stage A,B] [--status] [--yes] [--recheck]\n  \
+                                   [--reverify] [--timezone Area/City] [--skip-verify] [--help]\n  \
+                                   The Project installer (editions/project/install.sh, which\n  \
+                                   delegates here; Ubuntu LTS); CHANGES the system unless --dry-run\n  \
+         {NAME} migrate personal-to-project (--source user@host | --source-root DIR) [...]\n  \
+                                   Copy the Personal wiki and harness into this Project account\n  \
+                                   (bootstrap/migrate/personal-to-project.sh options; --dry-run plans)\n  \
          {NAME} help               Print this help (read-only)\n\
          \n\
          State-changing commands support --dry-run (plan only, no writes).\n\
@@ -523,8 +545,29 @@ mod tests {
     #[test]
     fn rejects_unknown_input() {
         assert!(parse(["install"]).is_err());
+        assert!(parse(["install", "company"]).is_err());
+        assert!(parse(["migrate", "project-to-company"]).is_err());
         assert!(parse(["version", "--yaml"]).is_err());
         assert!(parse(["--help", "extra"]).is_err());
+    }
+
+    #[test]
+    fn project_and_migrate_forms() {
+        assert_eq!(
+            parse(["install", "project", "--stage", "wiki"]),
+            Ok(Command::InstallProject(vec![
+                "--stage".into(),
+                "wiki".into()
+            ]))
+        );
+        assert_eq!(
+            parse(["migrate", "personal-to-project", "--dry-run"]),
+            Ok(Command::MigratePersonalToProject(vec!["--dry-run".into()]))
+        );
+        let help = help_text();
+        for words in ["oaos install project", "oaos migrate personal-to-project"] {
+            assert!(help.contains(words), "{words}");
+        }
     }
 
     #[test]

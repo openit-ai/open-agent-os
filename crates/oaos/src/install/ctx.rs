@@ -40,6 +40,12 @@ pub const STAGES: [&str; 10] = [
     "prep", "hermes", "llm", "telegram", "gateway", "wiki", "harness", "cron", "mail", "verify",
 ];
 
+/// The Project stages (`editions/project/install.sh`), in run order.
+pub const PROJECT_STAGES: [&str; 14] = [
+    "prep", "hermes", "llm", "telegram", "wiki", "harness", "cron", "stack", "ingress", "mail",
+    "team", "portal", "gateway", "verify",
+];
+
 /// Standard input of a child.
 pub enum Input {
     Inherit,
@@ -241,6 +247,9 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// The run context: what the Shell installer keeps in shell and exported variables.
 pub struct Ctx {
     pub repo: String,
+    /// `OAOS_STATE_EDITION` and `OAOS_STAGES` of this run.
+    pub edition: &'static str,
+    pub stages: &'static [&'static str],
     lane: Cell<Option<Lane>>,
     pub dry_run: Cell<bool>,
     /// Exported variables this run sets for itself and every child (PATH is separate).
@@ -254,12 +263,18 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    pub fn new(repo: String) -> Ctx {
+    pub fn for_edition(
+        repo: String,
+        edition: &'static str,
+        stages: &'static [&'static str],
+    ) -> Ctx {
         let path = std::env::var_os("PATH")
             .map(|p| std::env::split_paths(&p).collect())
             .unwrap_or_default();
         Ctx {
             repo,
+            edition,
+            stages,
             lane: Cell::new(None),
             dry_run: Cell::new(false),
             overrides: RefCell::new(Vec::new()),
@@ -436,6 +451,10 @@ impl Ctx {
     pub fn warn(&self, message: &str) {
         self.log("WARN", message, true);
     }
+    /// `warn ... 2>/dev/null`: the log file still gets the line, the terminal does not.
+    pub fn warn_hidden(&self, message: &str) {
+        self.log_line("WARN", message, None);
+    }
     /// `die`: an ERROR line, then exit 1.
     pub fn die(&self, message: &str) -> ! {
         self.log("ERROR", message, true);
@@ -443,6 +462,11 @@ impl Ctx {
     }
 
     fn log(&self, level: &str, message: &str, to_stderr: bool) {
+        self.log_line(level, message, Some(to_stderr));
+    }
+
+    /// One log line to the file and, unless `to_stderr` is None, to stderr or stdout.
+    fn log_line(&self, level: &str, message: &str, to_stderr: Option<bool>) {
         let (stamp, day) = self.local_now();
         let line = secrets::redact(&format!("{stamp} [{level}] {message}\n"));
         let to_file = !(self.var_is("OAOS_NO_LOG_FILE", "1") || self.dry_run.get());
@@ -453,12 +477,16 @@ impl Ctx {
             let file = format!("{}/.oaos/logs/{name}-{day}.log", self.home());
             self.append_log(&file, &line);
         }
-        if to_stderr {
-            let _ = std::io::stderr().write_all(line.as_bytes());
-        } else {
-            let mut out = std::io::stdout().lock();
-            let _ = out.write_all(line.as_bytes());
-            let _ = out.flush();
+        match to_stderr {
+            None => {}
+            Some(true) => {
+                let _ = std::io::stderr().write_all(line.as_bytes());
+            }
+            Some(false) => {
+                let mut out = std::io::stdout().lock();
+                let _ = out.write_all(line.as_bytes());
+                let _ = out.flush();
+            }
         }
     }
 
@@ -552,7 +580,7 @@ impl Ctx {
             return "pending".into();
         }
         match state::read(&path) {
-            Ok(value) => state::status(&value, name, "personal"),
+            Ok(value) => state::status(&value, name, self.edition),
             Err(message) => {
                 eprintln!("oaos: {message}");
                 String::new()
@@ -574,14 +602,14 @@ impl Ctx {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             let _ = fs::create_dir_all(dir);
         }
-        let stages = STAGES.join(" ");
+        let stages = self.stages.join(" ");
         let old = match state::read(&path) {
             Ok(old) => old,
             Err(_) => self.die("Failed to write state file."),
         };
         let new = match state::mark(
             &old,
-            "personal",
+            self.edition,
             &stages,
             name,
             status,
