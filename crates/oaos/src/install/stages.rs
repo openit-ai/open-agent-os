@@ -15,9 +15,9 @@ use super::text;
 use crate::platform;
 use crate::probe;
 
-type Step = Result<(), i32>;
+pub(super) type Step = Result<(), i32>;
 
-fn re(pattern: &str) -> Regex {
+pub(super) fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("built-in pattern is valid")
 }
 
@@ -27,7 +27,7 @@ pub struct Opts {
     pub timezone: String,
 }
 
-fn code(step: Step) -> i32 {
+pub(super) fn code(step: Step) -> i32 {
     match step {
         Ok(()) => 0,
         Err(c) => c,
@@ -56,7 +56,7 @@ pub fn run(ctx: &Ctx, opts: &Opts, stage: &str) -> i32 {
     }
 }
 
-fn need_hermes(ctx: &Ctx) -> Step {
+pub(super) fn need_hermes(ctx: &Ctx) -> Step {
     if ctx.have("hermes") {
         Ok(())
     } else {
@@ -66,7 +66,7 @@ fn need_hermes(ctx: &Ctx) -> Step {
 }
 
 /// `hermes config get --raw KEY 2>/dev/null || true`
-fn config_value(ctx: &Ctx, key: &str) -> String {
+pub(super) fn config_value(ctx: &Ctx, key: &str) -> String {
     ctx.cmd("hermes")
         .args(["config", "get", "--raw", key])
         .capture()
@@ -75,12 +75,12 @@ fn config_value(ctx: &Ctx, key: &str) -> String {
         .text()
 }
 
-fn secret_hint(key: &str) -> String {
+pub(super) fn secret_hint(key: &str) -> String {
     format!("bash bootstrap/bin/oaos-secret-set {key}")
 }
 
 /// Owner-only directory (700; NTFS keeps profile ACLs).
-fn private_dir(ctx: &Ctx, dir: &str) -> Step {
+pub(super) fn private_dir(ctx: &Ctx, dir: &str) -> Step {
     ctx.mkdir_p(dir)?;
     if !ctx.windows() {
         ctx.chmod(dir, 0o700)?;
@@ -124,7 +124,7 @@ fn prep(ctx: &Ctx, opts: &Opts) -> Step {
 // --- hermes ----------------------------------------------------------------------------
 
 /// A cached installer is reused only while fresh (the reviewed copy is the one that runs).
-fn installer_stale(ctx: &Ctx, file: &str) -> bool {
+pub(super) fn installer_stale(ctx: &Ctx, file: &str) -> bool {
     if !ctx.nonempty(file) {
         return true;
     }
@@ -135,7 +135,7 @@ fn installer_stale(ctx: &Ctx, file: &str) -> bool {
         .is_some_and(|age| age > Duration::from_secs(1440 * 60))
 }
 
-fn hermes_works(ctx: &Ctx) -> bool {
+pub(super) fn hermes_works(ctx: &Ctx) -> bool {
     ctx.have("hermes") && ctx.cmd("hermes").arg("--version").quiet().run().ok()
 }
 
@@ -273,7 +273,7 @@ static TG_CODE: LazyLock<Regex> = LazyLock::new(|| re(r#""error_code":\s*([0-9]+
 static USER_IDS: LazyLock<Regex> = LazyLock::new(|| re(r"^[0-9]+(,[0-9]+)*$"));
 
 /// `oaos_telegram_get_me TOKEN`: curl reads the URL from a config on stdin (no token in argv).
-fn telegram_get_me(ctx: &Ctx, token: &str) -> Result<(), String> {
+pub(super) fn telegram_get_me(ctx: &Ctx, token: &str) -> Result<(), String> {
     if !ctx.have("curl") {
         return Err("curl unavailable".into());
     }
@@ -299,7 +299,7 @@ fn telegram_get_me(ctx: &Ctx, token: &str) -> Result<(), String> {
         .map_or_else(|| "rejected".into(), |m| format!("HTTP {}", m.as_str())))
 }
 
-fn valid_user_ids(users: &str) -> bool {
+pub(super) fn valid_user_ids(users: &str) -> bool {
     let compact: String = users.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     USER_IDS.is_match(&compact)
 }
@@ -344,7 +344,7 @@ fn telegram(ctx: &Ctx) -> Step {
 // --- gateway ---------------------------------------------------------------------------
 
 /// Architecture §6: unattended surfaces (cron, `-q` runs, webhooks) deny flagged actions.
-fn ensure_unattended_deny(ctx: &Ctx) -> Step {
+pub(super) fn ensure_unattended_deny(ctx: &Ctx) -> Step {
     let mut blocked = false;
     for key in [
         "approvals.cron_mode",
@@ -910,7 +910,7 @@ static ENV_LINE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^[ \t\n\x0b\x0c\r]*(export[ \t\n\x0b\x0c\r]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t\n\x0b\x0c\r]*=")
 });
 
-fn env_file(ctx: &Ctx) -> Option<String> {
+pub(super) fn env_file(ctx: &Ctx) -> Option<String> {
     lane::hermes_home(ctx)
         .ok()
         .filter(|h| !h.is_empty())
@@ -918,7 +918,7 @@ fn env_file(ctx: &Ctx) -> Option<String> {
 }
 
 /// `oaos_env_get KEY` (Hermes' rules, `oaos env get`).
-fn env_get(ctx: &Ctx, key: &str) -> Option<String> {
+pub(super) fn env_get(ctx: &Ctx, key: &str) -> Option<String> {
     if !oaos_env::is_env_key(key) {
         return None;
     }
@@ -933,7 +933,7 @@ fn env_get(ctx: &Ctx, key: &str) -> Option<String> {
 
 /// `oaos_secret_set KEY` with the value given (the stdin path; messages suppressed as the
 /// callers do with `2>/dev/null`). 0 stored, 1 invalid, 3 protection blocked.
-fn secret_set(ctx: &Ctx, key: &str, value: &str) -> i32 {
+pub(super) fn secret_set(ctx: &Ctx, key: &str, value: &str) -> i32 {
     if !oaos_env::is_env_key(key)
         || value.is_empty()
         || value.contains(['\n', '\r'])
@@ -1003,7 +1003,7 @@ fn secret_set(ctx: &Ctx, key: &str, value: &str) -> i32 {
 }
 
 /// `oaos_gate_value KEY`: the .env first, else the process variable (then stored).
-fn gate_value(ctx: &Ctx, key: &str) -> Option<String> {
+pub(super) fn gate_value(ctx: &Ctx, key: &str) -> Option<String> {
     if let Some(value) = env_get(ctx, key) {
         return Some(value);
     }
@@ -1015,7 +1015,7 @@ fn gate_value(ctx: &Ctx, key: &str) -> Option<String> {
 }
 
 /// `oaos_secret_value KEY`: the .env only; a process variable is refused with a warning.
-fn secret_value(ctx: &Ctx, key: &str) -> Option<String> {
+pub(super) fn secret_value(ctx: &Ctx, key: &str) -> Option<String> {
     if ctx.var(key).is_some() {
         ctx.warn(&format!("{key} in the process environment is ignored; store it with: bash bootstrap/bin/oaos-secret-set {key}"));
     }
@@ -1023,7 +1023,7 @@ fn secret_value(ctx: &Ctx, key: &str) -> Option<String> {
 }
 
 /// `oaos_env_put KEY VALUE` (non-secret values).
-fn env_put(ctx: &Ctx, key: &str, value: &str) -> i32 {
+pub(super) fn env_put(ctx: &Ctx, key: &str, value: &str) -> i32 {
     if ctx.dry_run.get() || env_get(ctx, key).as_deref() == Some(value) {
         return 0;
     }
@@ -1032,21 +1032,27 @@ fn env_put(ctx: &Ctx, key: &str, value: &str) -> i32 {
 
 // --- mail (G5, optional) -----------------------------------------------------------------
 
-static MAIL_ADDRESS: LazyLock<Regex> =
+pub(super) static MAIL_ADDRESS: LazyLock<Regex> =
     LazyLock::new(|| re(r"^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"));
-static MAIL_HOST: LazyLock<Regex> =
+pub(super) static MAIL_HOST: LazyLock<Regex> =
     LazyLock::new(|| re(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$"));
-static APP_PASSWORD: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9_-]+$"));
+pub(super) static APP_PASSWORD: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9_-]+$"));
 static COMMAND_PATH: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9._/@+-]+$"));
 static HIMALAYA_1X: LazyLock<Regex> = LazyLock::new(|| re(r"\sv?1\."));
 
-fn default_host(kind: &str, address: &str) -> Option<String> {
+pub(super) fn default_host(kind: &str, address: &str) -> Option<String> {
     let domain = address.rsplit('@').next().unwrap_or("").to_lowercase();
     matches!(domain.as_str(), "gmail.com" | "googlemail.com").then(|| format!("{kind}.gmail.com"))
 }
 
 /// `oaos_mail_login imap|smtp ADDRESS HOST KEY`: Ok/Err carry the short reason.
-fn mail_login(ctx: &Ctx, kind: &str, address: &str, host: &str, key: &str) -> Result<(), String> {
+pub(super) fn mail_login(
+    ctx: &Ctx,
+    kind: &str,
+    address: &str,
+    host: &str,
+    key: &str,
+) -> Result<(), String> {
     let password = env_get(ctx, key).ok_or_else(|| format!("{key} absent"))?;
     let (mut port, mut plain) = (None, false);
     if ctx.var_is("OAOS_TEST_MODE", "1") {

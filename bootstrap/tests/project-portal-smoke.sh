@@ -13,6 +13,8 @@ pids=()
 cleanup() { local pid; for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done; rm -rf -- "$temp_root"; }
 trap cleanup EXIT
 for name in ${!OAOS_@} ${!MATTERMOST_@} ${!OUTLINE_@}; do unset "$name"; done
+# SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
+if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
 unset HERMES_HOME
 server="$repo_root/editions/project/portal/server.py"
 render="$repo_root/editions/project/portal/render-site.py"
