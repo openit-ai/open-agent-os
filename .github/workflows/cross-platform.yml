@@ -12,7 +12,9 @@ env:
 jobs:
   personal-smoke:
     name: Personal smoke (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # macOS runs on the project's own MacBook (self-hosted runner `oaos-mac`, docs/ci.md); the
+    # matrix value keeps the required check name "Personal smoke (macos-latest)".
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted","macOS","ARM64","oaos-mac"]') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
