@@ -6,6 +6,8 @@ name: Release binaries
 #   request copies the release's oaos-bin.lock to bootstrap/oaos-bin.lock; installers trust
 #   only the checksums committed there.
 # - workflow_dispatch: the same build as a dry run; the files stay as a workflow artifact.
+# Linux musl targets also ship oaos-portal and oaos-company (Company edition, BUSL-1.1,
+# docs/spec/company-vault.md); macOS and Windows ship the oaos CLI only.
 
 on:
   push:
@@ -58,6 +60,12 @@ jobs:
             "$out/oaos-portal" --unknown 2>/dev/null && { echo 'oaos-portal accepted an unknown argument'; exit 1; }
             cp "$out/oaos-portal" "dist/oaos-portal-${{ matrix.target }}"
           fi
+          # Company tool (BUSL-1.1, Ubuntu servers only): Linux musl targets build it with --workspace.
+          if [[ ${{ matrix.target }} == *-linux-musl ]]; then
+            "$out/oaos-company" version --json
+            "$out/oaos-company" help | grep -Fq 'oaos-company vault rotate'
+            cp "$out/oaos-company" "dist/oaos-company-${{ matrix.target }}"
+          fi
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:
@@ -84,6 +92,12 @@ jobs:
           cd dist
           chmod 755 oaos-* 2>/dev/null || true
           sha256sum oaos-* | sort -k2 > SHA256SUMS
+          # Every Linux musl target ships the CLI, the portal and the Company tool (BUSL-1.1).
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            for tool in oaos oaos-portal oaos-company; do
+              grep -Eq "^[0-9a-f]{64}  $tool-$t\$" SHA256SUMS || { echo "SHA256SUMS lacks $tool-$t"; exit 1; }
+            done
+          done
           version=${GITHUB_REF_NAME}
           [[ $GITHUB_REF_TYPE == tag ]] || version="dry-run-${GITHUB_SHA::7}"
           { printf '# version %s\n' "$version"; cat SHA256SUMS; } > oaos-bin.lock

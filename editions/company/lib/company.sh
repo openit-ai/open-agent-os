@@ -10,6 +10,28 @@ company_valid_path() {
   [[ $1 =~ ^/[A-Za-z0-9_./-]+$ && $1 != / && $1 != *'//'* && $1 != *'/../'* && $1 != *'/./'* ]]
 }
 
+# Vault command line (C05, C17; O4, O5). `oaos-company vault` (crates/oaos-company,
+# docs/spec/company-vault.md) when a verified binary lists the command, otherwise
+# editions/company/app/vault.py: same arguments, output, exit codes and files, so either can
+# read what the other wrote. The binary helpers load only in a subshell, so these scripts keep
+# their own state and redact helpers (no `oaos` binary is pulled in by this lookup).
+# OAOS_COMPANY_SHELL=1 always uses Python (comparison tests); OAOS_COMPANY_BIN names a binary.
+company_vault_bin() {
+  [[ ${OAOS_COMPANY_SHELL:-0} != 1 ]] || return 4
+  (
+    . "$repo_root/bootstrap/lib/platform.sh" && . "$repo_root/bootstrap/lib/oaos-bin.sh" &&
+      os_detect >/dev/null 2>&1 && oaos_company_bin_for vault "$1"
+  ) 2>/dev/null
+}
+company_vault() {
+  local bin
+  if bin=$(company_vault_bin "$1"); then
+    "$bin" vault "$@"
+  else
+    python3 "$repo_root/editions/company/app/vault.py" "$@"
+  fi
+}
+
 # Run a command as the local postgres maintenance account. libpq connection
 # variables of the Company runtime role are scrubbed so nothing leaks into or
 # redirects the maintenance connection; no credential is passed.

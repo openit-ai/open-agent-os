@@ -46,3 +46,60 @@ jobs:
             pg_virtualenv bash -e -o pipefail "bootstrap/tests/$suite.sh"
             printf '::endgroup::\n'
           done
+
+  company-smoke-rust:
+    name: Company/Project smoke on the oaos-company binary path (Ubuntu 24.04 + distro PostgreSQL)
+    # docs/spec/company-vault.md: the same suites with SMOKE_OAOS_COMPANY_BIN, so the C05/C17
+    # stages, the C05 read-back and the direct vault calls use `oaos-company vault`, and the
+    # migration script delegates to `oaos-company migrate project-to-company`. A call-logging
+    # wrapper proves the binary path ran.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install distribution PostgreSQL (provides pg_virtualenv)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql postgresql-common
+          command -v pg_virtualenv
+
+      - name: Build oaos-company and the call-logging wrapper
+        run: |
+          cargo build --release --locked -p oaos-company
+          printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "${OAOS_SMOKE_SUITE:-?}" "$*" >> %q\nexec %q "$@"\n' \
+            "$RUNNER_TEMP/company-calls.log" "$PWD/target/release/oaos-company" > "$RUNNER_TEMP/oaos-company"
+          chmod 700 "$RUNNER_TEMP/oaos-company"
+
+      - name: Run non-database Company and migration smoke (binary path)
+        run: |
+          for suite in company-smoke company-c02-smoke project-to-company-migrate-smoke; do
+            printf '::group::%s\n' "$suite"
+            OAOS_SMOKE_SUITE=$suite SMOKE_OAOS_COMPANY_BIN=$RUNNER_TEMP/oaos-company bash "bootstrap/tests/$suite.sh"
+            printf '::endgroup::\n'
+          done
+
+      - name: Run database-backed Company smoke in temporary clusters (binary path)
+        run: |
+          for suite in company-adapters-smoke company-c03-smoke company-c04-smoke \
+                       company-c05-smoke company-c06-smoke company-c07-smoke \
+                       company-c08-smoke company-c09-smoke company-c10-smoke \
+                       company-c16-smoke company-c17-smoke; do
+            printf '::group::%s\n' "$suite"
+            OAOS_SMOKE_SUITE=$suite SMOKE_OAOS_COMPANY_BIN=$RUNNER_TEMP/oaos-company \
+              pg_virtualenv bash -e -o pipefail "bootstrap/tests/$suite.sh"
+            printf '::endgroup::\n'
+          done
+
+      - name: The binary path ran (call log)
+        run: |
+          log=$RUNNER_TEMP/company-calls.log
+          awk '{print $1, $2, $3}' "$log" | sort | uniq -c
+          for call in 'company-c05-smoke vault ensure-key' 'company-c05-smoke vault check-key' \
+                      'company-c05-smoke vault check-usage' 'company-c05-smoke vault rotate' \
+                      'company-c17-smoke vault ensure-key' 'company-c17-smoke vault check-backup' \
+                      'project-to-company-migrate-smoke migrate project-to-company'; do
+            grep -q "^$call " "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
+          done
