@@ -250,6 +250,25 @@ ensure_unattended_deny() {
   ((blocked == 0)) || return 3
 }
 
+# Hermes 0.23 clients (hermes chat, including the G1 probe) auto-start an unmanaged gateway that
+# exits after gateway.unmanaged_idle_exit_seconds (600 s). It connects Telegram as soon as the
+# token exists, and the service then exits 75 ("the host gateway already serves profile").
+# Stop it so the service owns Telegram; `hermes gateway stop` stops both kinds.
+stop_unmanaged_gateway() {
+  local status
+  status=$(hermes gateway status 2>/dev/null | tr -d '\r' || true)
+  grep -Eiq 'running manually|but the service is not active|detached gateway process is running|^✓ gateway process running \(PID' <<< "$status" || return 0
+  info 'Stopping a client-started (unmanaged) gateway so the service owns Telegram.'
+  hermes gateway stop >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    status=$(hermes gateway status 2>/dev/null | tr -d '\r' || true)
+    grep -Eiq 'running manually|but the service is not active|detached gateway process is running|^✓ gateway process running \(PID' <<< "$status" || return 0
+    sleep 2
+  done
+  warn 'A client-started gateway is still running; run hermes gateway stop, then rerun --stage gateway.'
+  return 3
+}
+
 do_gateway() {
   need_hermes || return 3
   if [[ $(stage_status telegram) != 'done' ]]; then
@@ -258,6 +277,7 @@ do_gateway() {
   fi
   ensure_unattended_deny || return 3
   if ! platform_gateway_status || ! platform_gateway_autostart registered; then
+    stop_unmanaged_gateway || return 3
     platform_gateway_install || return $?
   fi
   platform_gateway_autostart ensure || return 3
@@ -421,15 +441,23 @@ memory_facts() {
 }
 
 do_harness() {
-  local home name target facts
+  local home name target facts stock_soul
   home=$(platform_hermes_home)
   [[ -n $home && $home == /* ]] || { warn 'Hermes home could not be resolved; harness not written.'; return 3; }
   # The profile and notes hold personal facts: owner-only like the files Hermes rewrites (600).
   private_dir "$home/memories"
   facts=$(memory_facts "$home")
+  # The official Hermes installer seeds SOUL.md with its stock identity (a copy of the install's
+  # SOUL.md). That copy is not the owner's file yet, so the OAOS template replaces it; any other
+  # existing file is preserved (V1, 2026-12-02: every fresh install kept the stock SOUL).
+  stock_soul=$( { hermes --version 2>/dev/null || true; } | sed -n 's/^Install directory: //p' | head -n 1)
+  stock_soul=${stock_soul:+$stock_soul/SOUL.md}
   for name in SOUL USER MEMORY; do
     if [[ $name == SOUL ]]; then target="$home/SOUL.md"; else target="$home/memories/$name.md"; fi
-    [[ ! -e $target ]] || continue
+    if [[ -e $target ]]; then
+      [[ $name == SOUL && -n $stock_soul && -f $stock_soul ]] && cmp -s "$target" "$stock_soul" || continue
+      info 'SOUL.md is the Hermes stock seed; writing the OAOS template for the seeding conversation.'
+    fi
     {
       printf '<!-- Draft — refine through conversation. Do not store secrets. -->\n'
       if [[ $name == MEMORY ]]; then

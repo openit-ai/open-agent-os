@@ -25,6 +25,7 @@ Ask in small batches — this is a conversation, not an interrogation.
 4. **About you** (`USER.md`) — Name and role; main channels; conventions (naming, reporting formats); context worth always knowing.
 5. **Environment** (`MEMORY.md`, you write these) — Host OS; where projects and documents live; services that run; recurring jobs. No secrets.
 6. **Draft & review** — Fill the templates, show the SOUL + USER drafts, take corrections, write the files. Show the MEMORY pre-fill for a quick correctness pass.
+   Hermes protects `SOUL.md` and unattended runs deny that write, so save the approved SOUL draft to `~/.oaos/tmp/SOUL.draft.md` and ask the owner to run `bash bootstrap/bin/oaos-soul-apply` (checks markers and secrets, backs up, writes owner-only, reads back), then `hermes gateway restart`. `USER.md` and `MEMORY.md` you write directly; keep facts already remembered.
 7. **Confirm** — Read back the paths with a one-line summary each; explain ownership (SOUL = theirs; USER/MEMORY = yours, correctable anytime); note that memory grows as you work together.
 
 ## Quality rules (bake into every draft)

@@ -6,6 +6,8 @@ temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 # Every mocked lane starts from an explicit environment, even inside Hermes.
 for name in ${!OAOS_@}; do unset "$name"; done
+# Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
+export OAOS_BIN_OFFLINE=1
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA
 export OAOS_ALLOW_FORK=1
 # shellcheck source=bootstrap/lib/common.sh
@@ -143,6 +145,9 @@ printf 'PASS: test-only overrides and macOS/Windows dry-run without side effects
   # Linux: journal lines from an earlier restart ("Stopped ...") must not read as stopped.
   platform_gateway_status_text_running $'● hermes-gateway.service\n     Active: active (running) since today\nDec 01 systemd[1]: Stopped hermes-gateway.service\n✓ User gateway service is running\n✓ Systemd linger is enabled (service survives logout)' || fail 'Linux journal Stopped line misread'
   if platform_gateway_status_text_running $'     Active: inactive (dead)\n✗ User gateway service is stopped'; then fail 'Linux stopped accepted'; fi
+  # Linux V1 (2026-12-02): a crash-looping unit next to a client-started gateway is not running.
+  if platform_gateway_status_text_running $'     Active: active (running) since now; 2ms ago\n✓ User gateway service is running\n✓ Systemd linger is enabled (service survives logout)\n⚠ Gateway process is running for this profile, but the service is not active'; then fail 'Linux unmanaged gateway accepted as service'; fi
+  if platform_gateway_status_text_running $'✓ Gateway is running (PID: 9)\n  (Running manually, not as a system service)'; then fail 'manual gateway accepted as service'; fi
   # lsof exits 1 when nothing listens; that must read as "no listener", not "tool missing".
   # shellcheck disable=SC2317,SC2329
   lsof() { return 1; }

@@ -209,6 +209,12 @@ platform_gateway_status_text_running() {
   if printf '%s\n' "$status" | grep -Ei '^✗ .*(gateway service is stopped|not loaded|not installed|no gateway process|no fallback process|not running)' >/dev/null; then
     return 1
   fi
+  # A client-started (unmanaged) gateway is not the service: it exits when idle (V1 Ubuntu,
+  # 2026-12-02: "(Running manually, not as a system service)", "⚠ Gateway process is running
+  # for this profile, but the service is not active" while the unit crash-looped with exit 75).
+  if printf '%s\n' "$status" | grep -Ei 'running manually|^⚠ .*but the service is not active' >/dev/null; then
+    return 1
+  fi
   if printf '%s\n' "$status" | grep -Ei '^✓ .*(gateway (service )?is running|supervised by launchd \(PID [0-9]+\)|fallback process is running \(PID [0-9]+\)|gateway process running \(PID:? [0-9]+)' >/dev/null; then
     return 0
   fi
