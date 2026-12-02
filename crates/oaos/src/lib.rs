@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 pub mod platform;
 pub mod secrets;
 pub mod state;
+pub mod verify;
 
 pub const NAME: &str = env!("CARGO_PKG_NAME");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -55,6 +56,10 @@ pub enum Command {
     Redact,
     /// Read-only platform decisions (`oaos platform ...`).
     Platform(PlatformCmd),
+    /// Verify report: rows on stdin → table or JSON, exit 0/1/2 (3 on malformed rows).
+    VerifyReport {
+        json: bool,
+    },
     /// Count secret-like values in files, directories or `-` (stdin); never print them.
     ScanSecrets {
         paths: Vec<String>,
@@ -117,6 +122,13 @@ where
         }
         Some("scan-secrets") => parse_scan(iter),
         Some("platform") => parse_platform(iter),
+        Some("verify") => match (iter.next(), iter.next(), iter.next()) {
+            (Some("report"), None, None) => Ok(Command::VerifyReport { json: false }),
+            (Some("report"), Some("--json"), None) => Ok(Command::VerifyReport { json: true }),
+            _ => Err(UsageError(
+                "usage: oaos verify report [--json] < rows".into(),
+            )),
+        },
         Some(other) => Err(UsageError(format!("unknown command: {other}"))),
     }
 }
@@ -352,6 +364,10 @@ pub fn help_text() -> String {
                                    writable); 1 otherwise (reason on stderr); 3 on Windows (ACLs: Shell)\n  \
          {NAME} platform loopback-only ADDR...\n  \
                                    0 when every listener address is loopback, 1 otherwise\n  \
+         {NAME} verify report [--json]\n  \
+                                   Read check<TAB>status<TAB>evidence rows on stdin; print the table\n  \
+                                   (or JSON); exit 0 all PASS/SKIP, 2 MANUAL pending, 1 any FAIL,\n  \
+                                   3 malformed rows. Evidence is masked (oaos redact)\n  \
          {NAME} help               Print this help (read-only)\n\
          \n\
          No command changes files or services yet. State-changing commands added\n\

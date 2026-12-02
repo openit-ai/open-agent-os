@@ -96,7 +96,9 @@ bash bootstrap/verify/company-verify.sh --phase c02 --read-back
 bash bootstrap/verify/company-verify.sh --phase c02 --read-back
 ```
 
-첫 명령의 성공적인 설치 종료 코드 `0`은 `applied`만 뜻합니다. 검증기는 서비스·백업 타이머의 enabled/active, loopback·HTTPS health, TLS, 재실행 안정성 및 설치 당시와 다른 boot ID에서 재부팅 후 서비스 복귀를 확인한 경우에만 `verified`로 올립니다. 같은 부팅에서 확인하면 종료 코드 `3`과 `applied`를 유지합니다. 게이트 차단은 `3`, 검사 실패는 `1`입니다. 실제 E 설치와 재부팅 검증은 운영자가 수행합니다.
+> **검증기 종료 코드(2026-12-02, ADR 0003 §4 통일)**: `0` 통과 · `1` 실패 · `2` MANUAL(사람 확인 대기 — 안전 재부팅, 실제 관리자 로그인(G10), 외부 연동 실제 왕복, 인계 증거) · `3` BLOCKED(선행 Phase·도구·DB·역할 등 게이트 차단). 이전에는 MANUAL도 `3`이었습니다.
+
+첫 명령의 성공적인 설치 종료 코드 `0`은 `applied`만 뜻합니다. 검증기는 서비스·백업 타이머의 enabled/active, loopback·HTTPS health, TLS, 재실행 안정성 및 설치 당시와 다른 boot ID에서 재부팅 후 서비스 복귀를 확인한 경우에만 `verified`로 올립니다. 같은 부팅에서 확인하면 종료 코드 `2`(MANUAL — 사람의 안전 재부팅 대기)와 `applied`를 유지합니다. 게이트 차단은 `3`, 검사 실패는 `1`입니다. 실제 E 설치와 재부팅 검증은 운영자가 수행합니다.
 
 ## C03: 구성원·외부 계정 매핑
 

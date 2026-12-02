@@ -246,7 +246,7 @@ Debug token=$seed_token password: $seed_pass
 Summary: PASS=2 FAIL=0 MANUAL=1 SKIP=0
 OUT
 ev_path=$(HOME="$ev_home" OAOS_COMPANY_ROLLBACK_DIR="$temp_root/ev-rollback" \
-  python3 "$repo_root/editions/company/lib/evidence.py" c03 3 2026-01-01T00:00:00Z 2026-01-01T00:00:05Z "$temp_root/ev-out") || fail 'evidence writer'
+  python3 "$repo_root/editions/company/lib/evidence.py" c03 2 2026-01-01T00:00:00Z 2026-01-01T00:00:05Z "$temp_root/ev-out") || fail 'evidence writer'
 [[ $ev_path == "$ev_home/.oaos-install/evidence/company-c03-"*.json ]] || fail 'evidence path'
 [[ $(stat -c %a "$ev_path") == 600 && $(stat -c %a "$ev_home/.oaos-install/evidence") == 700 ]] || fail 'evidence modes'
 for value in "$seed_key" "$seed_token" "$seed_pass"; do
@@ -256,7 +256,7 @@ python3 - "$ev_path" <<'PY' || fail 'evidence content'
 import hashlib, json, sys
 doc = json.load(open(sys.argv[1], encoding='utf-8'))
 assert doc['phase'] == 'c03' and doc['environment'] == 'E-evidence-test'
-assert doc['verify']['exit_code'] == 3 and doc['final_state'] == 'applied'
+assert doc["verify"]["exit_code"] == 2 and doc["final_state"] == "applied"
 assert doc['started_at'] == '2026-01-01T00:00:00Z' and doc['finished_at'] == '2026-01-01T00:00:05Z'
 assert [c['status'] for c in doc['checks']] == ['PASS', 'PASS', 'MANUAL'], doc['checks']
 assert doc['checks'][1]['name'] == 'Owner isolation'

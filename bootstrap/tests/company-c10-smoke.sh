@@ -233,7 +233,7 @@ grep -Fq 'console_app.py' "$HOME/.config/systemd/user/oaos-company.service" || f
 # Before anyone completed G10 through the HTTPS link the login stays MANUAL.
 code=0
 bash "$repo_root/bootstrap/verify/company-verify.sh" --phase c10 --read-back > "$temp_root/manual" 2>&1 || code=$?
-[[ $code == 3 ]] || { cat "$temp_root/manual" >&2; fail 'C10 read-back without a real login must be MANUAL'; }
+[[ $code == 2 ]] || { cat "$temp_root/manual" >&2; fail 'C10 read-back without a real login must be MANUAL (exit 2)'; }
 grep -Fq 'Summary: PASS=4 FAIL=0 MANUAL=1 SKIP=0' "$temp_root/manual" || { cat "$temp_root/manual" >&2; fail 'manual read-back summary'; }
 [[ $(python3 - "$HOME/.oaos-install/company-state.json" <<'PY'
 import json, sys

@@ -77,6 +77,29 @@ fn main() -> ExitCode {
             }
         }
         Ok(Command::Platform(cmd)) => platform(cmd),
+        Ok(Command::VerifyReport { json }) => {
+            let mut text = String::new();
+            match std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                .map_err(|e| e.to_string())
+                .and_then(|_| oaos::verify::parse(&text))
+            {
+                Ok(rows) => {
+                    let out = if json {
+                        oaos::verify::json(&rows)
+                    } else {
+                        oaos::verify::table(&rows)
+                    };
+                    match emit(&out) {
+                        EXIT_PASS => oaos::verify::exit_code(&rows),
+                        code => code,
+                    }
+                }
+                Err(why) => {
+                    eprintln!("oaos: verify report: {why}");
+                    EXIT_BLOCKED
+                }
+            }
+        }
         Ok(Command::EnvDump { file }) => emit(&json_object(&oaos_env::read_env(&env_file(
             file.as_deref(),
         )))),

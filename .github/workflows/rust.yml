@@ -61,6 +61,8 @@ jobs:
         run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/secrets-diff.sh
       - name: Platform decisions — oaos and the Shell fallback agree
         run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/platform-diff.sh
+      - name: Verify report — oaos and the Shell engine agree
+        run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/verify-report-diff.sh
       # The same smoke tests on the binary path (the Shell fallback runs in cross-platform.yml).
       - name: Personal smoke on the oaos binary path
         run: |

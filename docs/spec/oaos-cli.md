@@ -106,7 +106,7 @@
 | `editions/project/install.sh` | 같음 | 같음 | 같음 | 같음 | — | 스킬, `project-smoke.sh` | 없음 |
 | `editions/company/install.sh` | 단계 적용 | 오류 | — | 차단 | — | Company 스모크, Company README | 없음(2를 쓰지 않음) |
 | `personal-verify.sh`·`project-verify.sh` | 모두 PASS | FAIL | MANUAL | 실행 불가 | — | 설치기(C-87), 스킬, 스모크 | 없음. 3의 뜻("실행 불가")은 BLOCKED로 읽는다 |
-| `company-verify.sh` | 통과 | 실패 | — | **선행 조건 차단 또는 사람 확인 대기** | — | `evidence.py`(종료 코드 기록), Company 스모크(이 스크립트 호출 46곳, 설치기·검증기를 합친 `== 3` 확인 74곳), Company README | **바뀜**: 3을 "확인 대기 → 2"와 "차단 → 3"으로 나눠야 한다. 단계별 `cNN-verify.sh`, 스모크 기대값, README, 증거 해석을 함께 고친다 |
+| `company-verify.sh` | 통과 | 실패 | — | **선행 조건 차단 또는 사람 확인 대기** | — | `evidence.py`(종료 코드 기록), Company 스모크(이 스크립트 호출 46곳, 설치기·검증기를 합친 `== 3` 확인 74곳), Company README | **바뀜 → 반영(2026-12-02, §16)**: MANUAL 6곳(C02 안전 재부팅, C10 실제 관리자 로그인, C11~C14 외부 왕복, C17 인계 증거 2곳·외부 왕복 증거)은 2, 게이트 차단은 3 |
 | `bootstrap/bin/oaos-secret-set` | 저장 | 잘못된 입력 | — | 보호 실패 | — | 설치기 게이트 안내, 스모크 | 없음 |
 | 설치 단계 함수(내부) | 완료 | 실패 | — | 차단 | 4 = 선택 안 함(`SKIP`) | 설치기 루프(`install.sh:707-711`) | `oaos` CLI 밖으로 4를 내보내지 않는다(내부 전용으로 유지) |
 | `platform_path himalaya`(W)·`platform_watchdog_check`(W) | — | — | — | 차단 | 4 = 이 레인에 없음 | verify, Personal 설치기 | 같음(내부 전용) |
@@ -205,3 +205,10 @@
 - 루프백 판정에 IPv4 대응 주소(`[::ffff:127.x]`)를 더했다.
 - 연결: `platform_linux_secret_check`·`platform_macos_secret_check`·`platform_listeners_loopback_only`가 검증된 바이너리를 먼저 쓴다. **SHA-256은 Shell 구현을 유지한다** — 바이너리 자신의 체크섬을 확인하는 데 쓰이므로 그 바이너리에 맡기면 신뢰 기준이 순환한다. 리스너 목록 수집(`ss`·`lsof`·`netstat`)과 Windows ACL 확인은 외부 명령을 감싸는 일이라 Shell에 둔다(W에서 `file-check`는 3).
 - 시험: `platform-diff.sh`(파일 6가지 권한 × 상위 디렉터리 8가지 권한 × 일반·링크·없음, 루프백 9가지, 경로 표·Hermes 홈·OS·CPU·SHA-256 — 91건이 Shell 대체 판정과 일치). CI는 Linux(`check`)와 Linux·macOS 실제 빌드 대상(`build`)에서 돈다.
+
+## 16. R2 5단계 진행 (2026-12-02)
+
+- `oaos verify report [--json]`: verifier가 넘긴 `check<TAB>status<TAB>evidence` 행으로 표·JSON을 만들고 종료 코드를 정한다(0 모두 PASS·SKIP, 2 MANUAL 대기, 1 FAIL, 형식이 깨진 행 3). 근거 문구는 `oaos redact`로 한 번 더 가린다(C-80). 출력은 이전 Shell `printf` 표·Python `json.dumps`와 바이트 단위로 같다.
+- **C-86 해소**: 판정 엔진(`record`·`manual_or_confirmed`·집계·출력·종료 코드)을 `bootstrap/lib/verify-report.sh` 한 벌로 모았다. 두 verifier는 이 파일을 불러 쓰고 마지막에 `verify_report "$json"`만 부른다. 바이너리가 없으면 같은 파일의 Shell 구현을 쓴다(Project도 Python이 없으면 표로 대체 — 이전에는 Python을 전제로 했다). 근거 문구의 탭·줄바꿈은 공백으로 바꾼다.
+- **결함 6 수정(Company 종료 코드 통일)**: MANUAL을 3으로 내던 6곳을 2로 바꿨다. 게이트 차단만 3이다. 스모크 기대값 3곳(C02·C10·C11)·증거 시험·`company-verify.sh` 사용법·Company README·스킬 `oaos-bootstrap` Phase 4(3 BLOCKED 추가)를 함께 고쳤다.
+- 시험: `verify-report-diff.sh`(무작위 보고서 120건에서 표·JSON 바이트 일치·종료 코드 일치, 근거 마스킹, 깨진 행 3, 탭·줄바꿈 평탄화). Personal·Project 스모크 6종(두 경로), Company 스모크 14종(DB 11종은 `pg_virtualenv`) 통과.

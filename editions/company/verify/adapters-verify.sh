@@ -87,7 +87,7 @@ company_adapters_verify() {
     printf '%-28s MANUAL\n' 'External round-trip'
     printf 'Summary: PASS=6 FAIL=0 MANUAL=1 SKIP=0\n'
     info "Integration $provider stays applied until a real round-trip with the organization's service is recorded."
-    return 3
+    return 2  # MANUAL: waiting for a person (ADR 0003 §4)
   fi
   printf '%-28s PASS\n' 'External round-trip'
   printf 'Summary: PASS=7 FAIL=0 MANUAL=0 SKIP=0\n'
