@@ -24,9 +24,15 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # GitHub-hosted runners install Python 3.11 here. The self-hosted Mac (docs/ci.md) has 3.11
+      # preinstalled for its runner account: setup-python's macOS builds expect /Users/runner.
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: '3.11'
+      - name: Require the preinstalled Python 3.11 (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: python3 -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version'
 
       - name: Expose setup-python as python3 in Git Bash
         if: runner.os == 'Windows'
