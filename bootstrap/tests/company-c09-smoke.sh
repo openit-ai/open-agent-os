@@ -5,6 +5,10 @@
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 [[ -n ${PGPORT:-} ]] || { printf 'Temporary PostgreSQL (pg_virtualenv) is required.\n' >&2; exit 3; }
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path (CI does both
+# paths): the C09 stage installs `oaos-company serve --stage c09` and the smoke runs that copy.
+export OAOS_BIN_OFFLINE=1
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN; fi
 temp_root=$(mktemp -d)
 console_pid=''
 cleanup() {
@@ -141,7 +145,12 @@ printf 'PASS: C09 gates and reserved migration chain\n'
 bash "$install" --stage c09 > "$temp_root/installed" || fail 'C09 install'
 [[ $(psql -X -q -A -t -v ON_ERROR_STOP=1 -c 'SELECT max(version) FROM company.schema_migrations WHERE version < 13') == 10 ]] || fail 'migration 10 missing'
 [[ $(find "$OAOS_COMPANY_ROLLBACK_DIR" -name company.dump | wc -l) == 1 ]] || fail 'pre-migration backup'
-grep -Fq 'console.py' "$HOME/.config/systemd/user/oaos-company.service" || fail 'console unit missing'
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then
+  grep -Fxq "ExecStart=$HOME/.local/lib/oaos-company/oaos-company serve --stage c09" "$HOME/.config/systemd/user/oaos-company.service" || fail 'console unit missing (oaos-company serve --stage c09)'
+  cmp -s "$SMOKE_OAOS_COMPANY_BIN" "$HOME/.local/lib/oaos-company/oaos-company" || fail 'console binary copy'
+else
+  grep -Fq 'console.py' "$HOME/.config/systemd/user/oaos-company.service" || fail 'console unit missing'
+fi
 grep -Fq "OAOS_COMPANY_CONSOLE_PORT=$port" "$HOME/.config/systemd/user/oaos-company.service" || fail 'console port not configured'
 [[ -f $HOME/.local/lib/oaos-company/console.py ]] || fail 'console application not installed'
 printf 'PASS: C09 migration 10, backup, console unit and application\n'
@@ -164,7 +173,11 @@ INSERT INTO company.console_sessions(org_id, member_id, token_hash, csrf_hash, e
   ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000011', :'admin_hash', :'csrf_hash', now() + interval '8 hours'),
   ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000012', :'member_hash', :'csrf_hash', now() + interval '8 hours');
 SQL
-python3 "$HOME/.local/lib/oaos-company/console.py" >"$temp_root/console.log" 2>&1 &
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then
+  "$HOME/.local/lib/oaos-company/oaos-company" serve --stage c09 >"$temp_root/console.log" 2>&1 &
+else
+  python3 "$HOME/.local/lib/oaos-company/console.py" >"$temp_root/console.log" 2>&1 &
+fi
 console_pid=$!
 for _ in $(seq 1 60); do
   curl -sf --noproxy '*' "http://127.0.0.1:$port/company/health" >/dev/null 2>&1 && break
@@ -194,6 +207,12 @@ logout_headers=$(curl -s -D - -o /dev/null --noproxy '*' -X POST \
 grep -Fq 'Secure' <<< "$logout_headers" || fail 'session cookie Secure flag'
 grep -Fq 'HttpOnly' <<< "$logout_headers" || fail 'session cookie HttpOnly flag'
 grep -Fq 'SameSite=Strict' <<< "$logout_headers" || fail 'session cookie SameSite flag'
+# console.py sends the cookie-clearing values under the header names oaos_company_session and
+# oaos_company_csrf (docs/spec/company-service.md D-S1); the binary sends real Set-Cookie headers.
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then
+  grep -Eq '^Set-Cookie: oaos_company_session=deleted; .*Max-Age=0' <<< "$logout_headers" || fail 'logout clears the session cookie'
+  grep -Eq '^Set-Cookie: oaos_company_csrf=deleted; .*Max-Age=0' <<< "$logout_headers" || fail 'logout clears the CSRF cookie'
+fi
 [[ $(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' \
   -H 'Cookie: oaos_company_session=admin-token' "http://127.0.0.1:$port/company/console/api/members") == 401 ]] || fail 'logout did not revoke session'
 ! grep -Fq 'admin-token' "$temp_root/console.log" || fail 'console logged a session token'

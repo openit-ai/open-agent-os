@@ -4,13 +4,21 @@
 //!
 //! * `oaos-company vault <command> ...` — the command line of `editions/company/app/vault.py`.
 //! * `oaos-company migrate project-to-company ...` — `bootstrap/migrate/project-to-company.sh`.
+//! * `oaos-company serve [--stage c09]` — the console service, `editions/company/app/console_app.py`
+//!   (C09: `console.py`), docs/spec/company-service.md.
 //!
 //! Company servers are Ubuntu; other platforms build a stub that exits 3.
 
 #[cfg(unix)]
+mod adapters;
+#[cfg(unix)]
+mod llm_router;
+#[cfg(unix)]
 mod migrate;
 #[cfg(unix)]
 mod pystr;
+#[cfg(unix)]
+mod service;
 #[cfg(unix)]
 mod vault;
 
@@ -29,6 +37,8 @@ Usage:
   oaos-company vault rotate ENV_FILE KEY_BACKUP_DIR
   oaos-company vault check-backup LIVE_ENV RESTORED_ENV [DATABASE]
   oaos-company migrate project-to-company --source user@host [--dry-run] [--include-config] [--help]
+  oaos-company serve
+  oaos-company serve --stage c09
   oaos-company version [--json]
   oaos-company help
 
@@ -37,6 +47,10 @@ vault: same commands, files and exit codes as editions/company/app/vault.py
   Keys and credentials are never printed.
 migrate project-to-company: same options and output as bootstrap/migrate/project-to-company.sh
   (0 migrated or planned · 3 source missing or tool unavailable · 1 error).
+serve: the console service of editions/company/app/console_app.py on 127.0.0.1:8765
+  (--stage c09: console.py on $OAOS_COMPANY_CONSOLE_PORT). Same routes, pages, cookies and
+  SQL; runs until stopped (3 console secret missing or unsupported libpq setting · 1 cannot
+  listen or usage).
 ";
 
 fn version(json: bool) -> String {
@@ -60,6 +74,7 @@ fn run(args: &[OsString]) -> i32 {
     match words.as_slice() {
         [Some("vault"), ..] => vault::main(&args[1..]),
         [Some("migrate"), Some("project-to-company"), ..] => migrate::main(&args[2..]),
+        [Some("serve"), ..] => service::main(&args[1..]),
         [Some("version")] => {
             print!("{}", version(false));
             0
