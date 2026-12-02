@@ -19,3 +19,7 @@ workspace = true
 oaos-env = { version = "0.1.0", path = "../oaos-env" }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "process"] }

@@ -8,6 +8,7 @@
 
 use std::fmt::Write as _;
 
+pub mod platform;
 pub mod secrets;
 pub mod state;
 
@@ -52,12 +53,25 @@ pub enum Command {
     },
     /// Copy standard input to standard output with secret-like values masked.
     Redact,
+    /// Read-only platform decisions (`oaos platform ...`).
+    Platform(PlatformCmd),
     /// Count secret-like values in files, directories or `-` (stdin); never print them.
     ScanSecrets {
         paths: Vec<String>,
         opts: secrets::ScanOpts,
         list: bool,
     },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PlatformCmd {
+    Detect,
+    Arch,
+    HermesHome,
+    Path(String),
+    Sha256(String),
+    FileCheck(String),
+    LoopbackOnly(Vec<String>),
 }
 
 /// Exit code when the check could not run (unreadable input): BLOCKED.
@@ -102,6 +116,7 @@ where
             Ok(Command::Redact)
         }
         Some("scan-secrets") => parse_scan(iter),
+        Some("platform") => parse_platform(iter),
         Some(other) => Err(UsageError(format!("unknown command: {other}"))),
     }
 }
@@ -138,6 +153,28 @@ fn parse_env<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, Usa
             "usage: oaos env get KEY [--file PATH] | oaos env dump --json [--file PATH]".into(),
         )),
     }
+}
+
+fn parse_platform<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
+    let sub = iter.next();
+    let rest: Vec<String> = iter.map(str::to_owned).collect();
+    let cmd = match (sub, rest.as_slice()) {
+        (Some("detect"), []) => PlatformCmd::Detect,
+        (Some("arch"), []) => PlatformCmd::Arch,
+        (Some("hermes-home"), []) => PlatformCmd::HermesHome,
+        (Some("path"), [name]) => PlatformCmd::Path(name.clone()),
+        (Some("sha256"), [file]) => PlatformCmd::Sha256(file.clone()),
+        (Some("file-check"), [file]) => PlatformCmd::FileCheck(file.clone()),
+        (Some("loopback-only"), addrs) => PlatformCmd::LoopbackOnly(addrs.to_vec()),
+        _ => {
+            return Err(UsageError(
+                "usage: oaos platform detect | arch | hermes-home | path NAME | sha256 FILE | \
+                 file-check FILE | loopback-only ADDR..."
+                    .into(),
+            ));
+        }
+    };
+    Ok(Command::Platform(cmd))
 }
 
 fn parse_scan<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
@@ -304,6 +341,17 @@ pub fn help_text() -> String {
                                    exit 0 none, 1 found, 3 unreadable input. --ignore-comments skips\n  \
                                    lines starting with #, --exclude DIR skips a directory name,\n  \
                                    --list also prints path:line of each match\n  \
+         {NAME} platform detect    Print the lane (linux, macos, windows-gitbash); exit 3 unsupported\n  \
+         {NAME} platform arch | hermes-home | path NAME\n  \
+                                   Print the CPU (x86_64, arm64), the Hermes home or a platform path\n  \
+                                   (state logs backups cache wiki relay himalaya scripts bin)\n  \
+         {NAME} platform sha256 FILE\n  \
+                                   Print the file's SHA-256 (lowercase hex)\n  \
+         {NAME} platform file-check FILE\n  \
+                                   0 when FILE is owner-only (600, own account, parent not group/other\n  \
+                                   writable); 1 otherwise (reason on stderr); 3 on Windows (ACLs: Shell)\n  \
+         {NAME} platform loopback-only ADDR...\n  \
+                                   0 when every listener address is loopback, 1 otherwise\n  \
          {NAME} help               Print this help (read-only)\n\
          \n\
          No command changes files or services yet. State-changing commands added\n\

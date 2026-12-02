@@ -196,3 +196,12 @@
 - 사용처: `common.sh` `redact`(검증된 바이너리가 이 셸에서 이미 확인됐을 때만, 줄마다 다시 확인하지 않음 — `oaos_bin_for`), 두 verifier의 하네스·비밀값 위생·config 검사(`oaos_secret_scan`). 바이너리가 없으면 기존 sed·grep·Python을 쓴다. 위키 pre-commit 훅은 저장소 밖에서 돌므로 자체 패턴을 유지한다.
 - 하네스 검사가 `sk-`·`ghp_`·Telegram만 보던 공백이 사라졌다(통합 목록 전체를 본다). 하네스 템플릿·cookbook·faq에서 오탐 0건 확인.
 - 시험: `secrets-diff.sh`(생성한 400줄에서 Rust·sed 마스킹 일치·잔여 0, 탐지 줄 수가 verifier Python 검사와 일치, 주석·종료 코드·값 미출력). 스모크 6종을 바이너리 경로(`SMOKE_OAOS_BIN`)와 대체 경로 양쪽으로 통과. CI `rust.yml`에 두 단계 추가.
+
+## 15. R2 4단계 진행 (2026-12-02)
+
+- `oaos platform detect | arch | hermes-home | path NAME | sha256 FILE | file-check FILE | loopback-only ADDR...`(읽기 전용).
+- **결함 3(C-46) 수정**: 비밀 파일 확인을 Linux·macOS 한 규칙으로 맞췄다. 일반 파일(심볼릭 링크 아님)·본인 소유·600, 상위 디렉터리는 들어갈 수 있고 그룹·기타가 쓸 수 없어야 한다. Shell macOS 대체 경로에도 상위 디렉터리 쓰기 검사를 넣었다. 기존 Shell은 링크의 자체 권한(777)을 읽어 링크를 거부하고 있었고, Rust도 같은 결과(거부)로 맞췄다.
+- **결함 4(C-47) 수정**: Linux 원자적 쓰기도 쓴 뒤 보호 상태를 다시 읽고, 실패하면 3을 돌려준다(macOS·Windows와 같음).
+- 루프백 판정에 IPv4 대응 주소(`[::ffff:127.x]`)를 더했다.
+- 연결: `platform_linux_secret_check`·`platform_macos_secret_check`·`platform_listeners_loopback_only`가 검증된 바이너리를 먼저 쓴다. **SHA-256은 Shell 구현을 유지한다** — 바이너리 자신의 체크섬을 확인하는 데 쓰이므로 그 바이너리에 맡기면 신뢰 기준이 순환한다. 리스너 목록 수집(`ss`·`lsof`·`netstat`)과 Windows ACL 확인은 외부 명령을 감싸는 일이라 Shell에 둔다(W에서 `file-check`는 3).
+- 시험: `platform-diff.sh`(파일 6가지 권한 × 상위 디렉터리 8가지 권한 × 일반·링크·없음, 루프백 9가지, 경로 표·Hermes 홈·OS·CPU·SHA-256 — 91건이 Shell 대체 판정과 일치). CI는 Linux(`check`)와 Linux·macOS 실제 빌드 대상(`build`)에서 돈다.

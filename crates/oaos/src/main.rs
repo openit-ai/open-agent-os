@@ -76,6 +76,7 @@ fn main() -> ExitCode {
                 code => code,
             }
         }
+        Ok(Command::Platform(cmd)) => platform(cmd),
         Ok(Command::EnvDump { file }) => emit(&json_object(&oaos_env::read_env(&env_file(
             file.as_deref(),
         )))),
@@ -85,6 +86,49 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+fn platform(cmd: oaos::PlatformCmd) -> i32 {
+    use oaos::PlatformCmd as P;
+    use oaos::platform as p;
+    let get = |k: &str| std::env::var(k).ok();
+    match cmd {
+        P::Detect => match p::detect() {
+            Ok(lane) => emit(&format!("{lane}\n")),
+            Err(why) => {
+                eprintln!("BLOCKED: {why}");
+                EXIT_BLOCKED
+            }
+        },
+        P::Arch => emit(&format!("{}\n", p::arch())),
+        P::HermesHome => match p::hermes_home(&get) {
+            Ok(path) => emit(&format!("{}\n", path.display())),
+            Err(why) => fail(&why),
+        },
+        P::Path(name) => match p::path(&name, &get) {
+            Ok(path) => emit(&format!("{}\n", path.display())),
+            Err(why) => fail(&why),
+        },
+        P::Sha256(file) => match p::sha256(std::path::Path::new(&file)) {
+            Ok(hex) => emit(&format!("{hex}\n")),
+            Err(why) => fail(&why),
+        },
+        P::FileCheck(file) => match p::file_check(std::path::Path::new(&file)) {
+            p::FileCheck::Ok => EXIT_PASS,
+            p::FileCheck::Unsafe(why) => fail(&format!("{file}: {why}")),
+            p::FileCheck::Unsupported => {
+                eprintln!("BLOCKED: file-check uses Windows ACLs; run the Shell check");
+                EXIT_BLOCKED
+            }
+        },
+        P::LoopbackOnly(addrs) => {
+            if addrs.iter().all(|a| p::is_loopback(a)) {
+                EXIT_PASS
+            } else {
+                EXIT_FAIL
+            }
+        }
+    }
 }
 
 fn emit(text: &str) -> i32 {
