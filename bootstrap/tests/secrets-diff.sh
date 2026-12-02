@@ -60,7 +60,9 @@ refs=$(grep -c -- "$ref_re" "$corpus" || true)
 
 # 2. Detection: oaos scan-secrets counts the same lines as the verifiers' Python scan.
 rust_lines=$({ "$OAOS_BIN" scan-secrets --list "$corpus" || true; } | tail -n +2 | wc -l | tr -d ' ')
-py_lines=$(python3 - "$corpus" <<'PY'
+# The Python program is read outside $(...): macOS Bash 3.2 miscounts the quotes of a heredoc
+# inside a command substitution, so no $(...) is involved here.
+IFS= read -r -d '' py_prog <<'PY' || true
 import re, sys
 pattern = re.compile(
     rb'''(?:sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}
@@ -71,7 +73,7 @@ pattern = re.compile(
 )
 print(sum(1 for line in open(sys.argv[1], 'rb') if pattern.search(line)))
 PY
-)
+py_lines=$(python3 -c "$py_prog" "$corpus")
 [[ $rust_lines == "$py_lines" ]] || fail "scan-secrets matched $rust_lines line(s), Python $py_lines"
 
 # 3. Documented differences (fixed in the single list): words that merely contain a prefix.
