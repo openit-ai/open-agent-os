@@ -8,6 +8,12 @@
 //! * `oaos-company serve --stage c09` — `editions/company/app/console.py` (the C09 console
 //!   until C10 replaces the unit). Listens on 127.0.0.1:`$OAOS_COMPANY_CONSOLE_PORT` (8765).
 //!
+//! `serve` also answers the ADR 0001 governance API (`/company/api/v1/*`, R3-c) on the 0600
+//! unix socket `~/.config/oaos-company/governance.sock` — never on the TCP port
+//! (docs/spec/company-service.md §11). Without the 0700 Company config directory (not an E
+//! host) the socket is not created; any other socket failure is one stderr line and the
+//! console keeps running (the plugin then fails closed).
+//!
 //! Exit codes: 3 BLOCKED (console secret missing, unsupported libpq setting) · 1 cannot listen
 //! or usage · the process otherwise runs until stopped. Nothing is logged per request; failures
 //! are logged by class only (never a value, token, code or server message).
@@ -15,6 +21,8 @@
 pub mod c09;
 pub mod console;
 pub mod db;
+pub mod governance;
+pub mod governance_cli;
 pub mod http;
 pub mod project_api;
 pub mod pyjson;
@@ -47,7 +55,33 @@ fn blocked_settings(env: &HashMap<String, String>) -> Option<i32> {
     Some(3)
 }
 
+type Handler = dyn Fn(&mut tiny_http::Request) -> (http::Reply, &'static str) + Send + Sync;
+
+fn spawn_workers(
+    server: &Arc<tiny_http::Server>,
+    handler: &Arc<Handler>,
+) -> Vec<std::thread::JoinHandle<()>> {
+    (0..WORKERS)
+        .map(|_| {
+            let (server, handler) = (Arc::clone(server), Arc::clone(handler));
+            std::thread::spawn(move || {
+                for mut request in server.incoming_requests() {
+                    let (reply, name) = handler(&mut request);
+                    http::send(request, reply, name);
+                }
+            })
+        })
+        .collect()
+}
+
 fn serve<F>(port: u16, handler: F) -> i32
+where
+    F: Fn(&mut tiny_http::Request) -> (http::Reply, &'static str) + Send + Sync + 'static,
+{
+    serve_with(port, handler, None)
+}
+
+fn serve_with<F>(port: u16, handler: F, extra: Option<(tiny_http::Server, Arc<Handler>)>) -> i32
 where
     F: Fn(&mut tiny_http::Request) -> (http::Reply, &'static str) + Send + Sync + 'static,
 {
@@ -58,22 +92,42 @@ where
             return 1;
         }
     };
-    let handler = Arc::new(handler);
-    let workers: Vec<_> = (0..WORKERS)
-        .map(|_| {
-            let (server, handler) = (Arc::clone(&server), Arc::clone(&handler));
-            std::thread::spawn(move || {
-                for mut request in server.incoming_requests() {
-                    let (reply, name) = handler(&mut request);
-                    http::send(request, reply, name);
-                }
-            })
-        })
-        .collect();
+    let handler: Arc<Handler> = Arc::new(handler);
+    let mut workers = spawn_workers(&server, &handler);
+    if let Some((socket_server, socket_handler)) = extra {
+        workers.extend(spawn_workers(&Arc::new(socket_server), &socket_handler));
+    }
     for worker in workers {
         let _ = worker.join();
     }
     0
+}
+
+/// The governance API listener on the unix socket, or `None` (see the module notes).
+fn governance_listener(env: &HashMap<String, String>) -> Option<(tiny_http::Server, Arc<Handler>)> {
+    let path = governance::socket_path(env)?;
+    let listener = match governance::bind_socket(&path) {
+        Ok(listener) => listener,
+        Err(governance::SocketError::NoDirectory) => return None,
+        Err(governance::SocketError::Unsafe(why)) => {
+            eprintln!("Company governance socket unavailable: {why}.");
+            return None;
+        }
+    };
+    let server = match tiny_http::Server::from_listener(listener, None) {
+        Ok(server) => server,
+        Err(_) => {
+            eprintln!("Company governance socket unavailable: cannot serve the socket.");
+            return None;
+        }
+    };
+    let api = governance::Governance {
+        db: db::Db::from_env(env),
+    };
+    let handler: Arc<Handler> = Arc::new(move |request: &mut tiny_http::Request| {
+        (api.handle(request), governance::SERVER_NAME)
+    });
+    Some((server, handler))
 }
 
 fn serve_c10() -> i32 {
@@ -90,11 +144,14 @@ fn serve_c10() -> i32 {
     if let Some(code) = blocked_settings(&env) {
         return code;
     }
+    let governance = governance_listener(&env);
     let db = db::Db::from_env(&env);
     let app = console::Console { env, db };
-    serve(8765, move |request| {
-        (app.handle(request), console::SERVER_NAME)
-    })
+    serve_with(
+        8765,
+        move |request| (app.handle(request), console::SERVER_NAME),
+        governance,
+    )
 }
 
 fn serve_c09() -> i32 {

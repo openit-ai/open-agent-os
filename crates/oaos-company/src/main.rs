@@ -5,7 +5,9 @@
 //! * `oaos-company vault <command> ...` — the command line of `editions/company/app/vault.py`.
 //! * `oaos-company migrate project-to-company ...` — `bootstrap/migrate/project-to-company.sh`.
 //! * `oaos-company serve [--stage c09]` — the console service, `editions/company/app/console_app.py`
-//!   (C09: `console.py`), docs/spec/company-service.md.
+//!   (C09: `console.py`), docs/spec/company-service.md; `serve` also answers the ADR 0001
+//!   governance API on its unix socket.
+//! * `oaos-company governance issue|revoke|list ENV_FILE ...` — governance API service tokens.
 //!
 //! Company servers are Ubuntu; other platforms build a stub that exits 3.
 
@@ -39,6 +41,9 @@ Usage:
   oaos-company migrate project-to-company --source user@host [--dry-run] [--include-config] [--help]
   oaos-company serve
   oaos-company serve --stage c09
+  oaos-company governance issue ENV_FILE --profile NAME [--member PROJECT_USER_ID] --out FILE [--org SLUG]
+  oaos-company governance revoke ENV_FILE --profile NAME [--org SLUG]
+  oaos-company governance list ENV_FILE [--org SLUG]
   oaos-company version [--json]
   oaos-company help
 
@@ -50,7 +55,11 @@ migrate project-to-company: same options and output as bootstrap/migrate/project
 serve: the console service of editions/company/app/console_app.py on 127.0.0.1:8765
   (--stage c09: console.py on $OAOS_COMPANY_CONSOLE_PORT). Same routes, pages, cookies and
   SQL; runs until stopped (3 console secret missing or unsupported libpq setting · 1 cannot
-  listen or usage).
+  listen or usage). serve also answers the ADR 0001 governance API on the 0600 unix socket
+  ~/.config/oaos-company/governance.sock (never on the TCP port).
+governance: per-profile service tokens of the governance API (SHA-256 in the database; issue
+  writes the token to a new 0600 file and never prints it). 0 done · 3 database, organization
+  or member unavailable · 1 usage or refused.
 ";
 
 fn version(json: bool) -> String {
@@ -75,6 +84,7 @@ fn run(args: &[OsString]) -> i32 {
         [Some("vault"), ..] => vault::main(&args[1..]),
         [Some("migrate"), Some("project-to-company"), ..] => migrate::main(&args[2..]),
         [Some("serve"), ..] => service::main(&args[1..]),
+        [Some("governance"), ..] => service::governance_cli::main(&args[1..]),
         [Some("version")] => {
             print!("{}", version(false));
             0

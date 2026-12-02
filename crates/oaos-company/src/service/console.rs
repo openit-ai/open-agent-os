@@ -20,8 +20,12 @@ pub const HEALTH_PATH: &str = "/company/health";
 pub const SETUP_PATH: &str = "/company/setup";
 pub const LOGIN_PATH: &str = "/company/login";
 pub const CONSOLE_PATH: &str = "/company/console";
-/// ADR 0001 governance API (R3-c). Routed here so it can be added without touching the
-/// console routes; until then it answers like any unknown path.
+/// ADR 0001 §3.4: pending JIT approvals of the organization; another administrator decides.
+/// Only the Rust service has these two routes (the Python console answers 404).
+pub const APPROVALS_PATH: &str = "/company/console/approvals";
+pub const APPROVALS_DECIDE_PATH: &str = "/company/console/approvals/decide";
+/// ADR 0001 governance API: served only on the unix socket (`governance.rs`). On this TCP
+/// listener (behind nginx) it answers like any unknown path.
 pub const API_V1_PREFIX: &str = "/company/api/v1/";
 const COOKIE_NAME: &str = "oaos_company_session";
 const MAX_FORM_BYTES: i64 = 64 * 1024;
@@ -721,6 +725,61 @@ fn console_body(
     page("Company 관리 콘솔", &body, Some(csrf))
 }
 
+fn bad_approval_form() -> Reply {
+    html(
+        400,
+        page("승인 요청", "<p>요청 형식이 올바르지 않습니다.</p>", None),
+    )
+}
+
+fn approvals_body(rows: &[Row], csrf: &str, message: &str) -> Vec<u8> {
+    let mut table = String::from(
+        "<table><thead><tr><th>요청</th><th>요청자</th><th>작업</th><th>만료</th>\
+         <th>결정</th></tr></thead><tbody>",
+    );
+    for row in rows {
+        let id = field(row, 0);
+        if !check_uuid(&id) {
+            continue;
+        }
+        let short: String = id.chars().take(8).collect();
+        let actions = if field(row, 4) == "t" {
+            "본인 요청(다른 관리자가 결정)".to_owned()
+        } else {
+            [("approve", "승인"), ("deny", "거부")]
+                .iter()
+                .map(|(decision, label)| {
+                    format!(
+                        "<form method=\"post\" action=\"{APPROVALS_DECIDE_PATH}\">\
+                         <input type=\"hidden\" name=\"csrf_token\" value=\"{}\">\
+                         <input type=\"hidden\" name=\"approval_id\" value=\"{}\">\
+                         <input type=\"hidden\" name=\"decision\" value=\"{decision}\">\
+                         <button type=\"submit\">{label}</button></form>",
+                        escape(csrf),
+                        escape(&id),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        table.push_str(&format!(
+            "<tr><td>#{}</td><td>{}</td><td>{}</td><td>{}</td><td>{actions}</td></tr>",
+            escape(&short),
+            escape(&field(row, 1)),
+            escape(&field(row, 2)),
+            escape(&field(row, 3)),
+        ));
+    }
+    table.push_str("</tbody></table>");
+    let body = format!(
+        "{}<h1>승인 요청</h1><p>비서가 요청한 작업입니다. 요청자 본인이 아닌 관리자만 결정할 수 \
+         있고, 승인은 10분 안에 같은 작업에 한 번만 쓰입니다.</p>{table}\
+         <p><a href=\"{CONSOLE_PATH}\">관리 콘솔</a></p>",
+        notice(message)
+    );
+    page("승인 요청", &body, Some(csrf))
+}
+
 fn security_headers(content_type: &str) -> Vec<(String, String)> {
     vec![
         ("Content-Type".into(), content_type.into()),
@@ -763,13 +822,15 @@ fn not_found() -> Reply {
     typed(404, "text/plain; charset=utf-8", b"not found\n".to_vec())
 }
 
-/// Route of a request path. `/company/api/v1/*` is reserved for the ADR 0001 governance API.
+/// Route of a request path. `/company/api/v1/*` is the ADR 0001 governance API, which this
+/// TCP listener never serves.
 enum Route {
     Health,
     Setup,
     SetupStatus,
     Login,
     Console,
+    Approvals,
     ApiV1,
     Unknown,
 }
@@ -781,6 +842,7 @@ fn route_get(path: &str) -> Route {
         LOGIN_PATH => Route::Login,
         "/company/setup/status" => Route::SetupStatus,
         CONSOLE_PATH => Route::Console,
+        APPROVALS_PATH => Route::Approvals,
         p if p.starts_with(API_V1_PREFIX) => Route::ApiV1,
         _ => Route::Unknown,
     }
@@ -932,8 +994,103 @@ impl Console {
                     ),
                 }
             }
+            Route::Approvals => {
+                let Some(session) = self.session(ctx, false, None) else {
+                    return redirect(LOGIN_PATH, None);
+                };
+                match self.get_approvals(ctx, &session, "") {
+                    Ok(reply) => reply,
+                    Err(_) => html(
+                        503,
+                        page("승인 요청", "<p>승인 요청을 읽을 수 없습니다.</p>", None),
+                    ),
+                }
+            }
             Route::ApiV1 | Route::Unknown => not_found(),
         }
+    }
+
+    /// Pending, unexpired approvals of the organization (administrators only), each with an
+    /// approve/deny form. The requester's own requests are listed without a form, and
+    /// `decide_approval` refuses them anyway (`self_denied`).
+    fn get_approvals(&self, ctx: &Ctx, session: &Session, message: &str) -> Outcome<Reply> {
+        if session.role != "admin" {
+            return Ok(html(
+                403,
+                page(
+                    "승인 요청",
+                    "<p>관리자만 승인 요청을 결정할 수 있습니다.</p>",
+                    None,
+                ),
+            ));
+        }
+        let csrf = csrf_for(&self.secret()?, &ctx.cookie()).ok_or(Failure::Console)?;
+        let rows = output(self.psql(
+            &ctx.rid,
+            &[
+                SESSION_CONTEXT,
+                "SELECT a.id, m.project_user_id, a.action, \
+                 to_char(a.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS \"UTC\"'), \
+                 (a.requester_id = :'actor'::uuid) \
+                 FROM company.approvals a JOIN company.members m \
+                 ON m.org_id = a.org_id AND m.id = a.requester_id \
+                 WHERE a.state = 'pending' AND a.expires_at > now() \
+                 ORDER BY a.expires_at, a.id LIMIT 100",
+            ],
+            &[("org", &session.org_id), ("actor", &session.member_id)],
+        )?);
+        Ok(html(200, approvals_body(&rows, &csrf, message)))
+    }
+
+    /// POST: administrator session + CSRF, then C07 `decide_approval` as that administrator.
+    fn approvals_decide(&self, ctx: &Ctx, form: &[(String, String)]) -> Outcome<Reply> {
+        let Some(session) = self.session(ctx, true, form_get(form, "csrf_token")) else {
+            return Ok(html(
+                403,
+                page(
+                    "승인 요청",
+                    "<p>세션 또는 CSRF 확인에 실패했습니다.</p>",
+                    None,
+                ),
+            ));
+        };
+        if session.role != "admin" {
+            return self.get_approvals(ctx, &session, "");
+        }
+        let approval_id = form_get(form, "approval_id").unwrap_or("");
+        let approve = match form_get(form, "decision") {
+            Some("approve") => true,
+            Some("deny") => false,
+            _ => return Ok(bad_approval_form()),
+        };
+        if !check_uuid(approval_id) {
+            return Ok(bad_approval_form());
+        }
+        let rows = output(self.psql(
+            &ctx.rid,
+            &[
+                SESSION_CONTEXT,
+                "SELECT decision, approval_id FROM company.decide_approval(\
+                 :'approval'::uuid, :'approve'::boolean)",
+            ],
+            &[
+                ("org", &session.org_id),
+                ("actor", &session.member_id),
+                ("approval", approval_id),
+                ("approve", if approve { "true" } else { "false" }),
+            ],
+        )?);
+        let decision = rows.first().map(|row| field(row, 0)).unwrap_or_default();
+        let message = match decision.as_str() {
+            "approved" => "승인했습니다. 요청자가 같은 작업을 다시 요청하면 한 번 실행됩니다.",
+            "denied" => "거부했습니다.",
+            "self_denied" => "본인 요청은 다른 관리자만 결정할 수 있습니다.",
+            "expired" => "만료된 요청입니다.",
+            "not_pending" => "이미 결정된 요청입니다.",
+            "not_found" => "요청을 찾을 수 없습니다.",
+            _ => "결정할 수 없습니다.",
+        };
+        self.get_approvals(ctx, &session, message)
     }
 
     fn get_setup(&self, ctx: &Ctx) -> Outcome<Reply> {
@@ -983,6 +1140,7 @@ impl Console {
             "/company/login/start" => self.login_start(ctx, &form),
             "/company/login/confirm" => self.login_confirm(ctx, &form),
             "/company/logout" => self.logout(ctx, &form),
+            APPROVALS_DECIDE_PATH => self.approvals_decide(ctx, &form),
             _ => Ok(not_found()),
         };
         match result {

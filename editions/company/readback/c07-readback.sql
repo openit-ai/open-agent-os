@@ -26,6 +26,8 @@ DECLARE
   rejected boolean;
   changed integer;
   member_count integer;
+  expected_bundle integer;
+  tool_rules integer;
 BEGIN
   PERFORM set_config('company.org_id', org_a::text, true);
   PERFORM set_config('company.member_id', admin_a::text, true);
@@ -60,7 +62,13 @@ BEGIN
 
   -- Administrator installs the minimum bundle; re-applying a rule is a no-op.
   PERFORM set_config('company.member_id', admin_a::text, true);
-  IF (SELECT r.policy_count FROM company.install_default_policies() r) <> 9 THEN
+  -- 9 C07 rules; migration 026 (C18) adds its tool-action rules to the same bundle.
+  expected_bundle := 9;
+  IF to_regprocedure('company.tool_policy_seeds()') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*)::integer FROM company.tool_policy_seeds()' INTO tool_rules;
+    expected_bundle := 9 + tool_rules;
+  END IF;
+  IF (SELECT r.policy_count FROM company.install_default_policies() r) <> expected_bundle THEN
     RAISE EXCEPTION 'default policy bundle is incomplete';
   END IF;
   IF (SELECT r.decision FROM company.set_policy('self.chat', 'low', 'allow') r)
