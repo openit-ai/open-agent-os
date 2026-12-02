@@ -8,6 +8,14 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path (CI does both
+# paths): the stages and read-back then use `oaos-company vault`, and so do the direct calls below.
+export OAOS_BIN_OFFLINE=1
+vault_cli=(python3 "$repo_root/editions/company/app/vault.py")
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then
+  OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN
+  vault_cli=("$SMOKE_OAOS_COMPANY_BIN" vault)
+fi
 mkdir -p "$temp_root/home/.oaos-install" "$temp_root/home/.config/oaos-company" \
   "$temp_root/bin" "$temp_root/backup" "$temp_root/key-backup" "$temp_root/rollback"
 chmod 700 "$temp_root/backup" "$temp_root/key-backup" "$temp_root/rollback"
@@ -125,7 +133,7 @@ bash "$repo_root/editions/company/install.sh" --stage c05 > "$temp_root/installe
 [[ $(psql -X -q -A -t -v ON_ERROR_STOP=1 -c 'SELECT max(version) FROM company.schema_migrations WHERE version < 13') == 4 ]] || fail 'migration 4 missing'
 [[ $(find "$OAOS_COMPANY_ROLLBACK_DIR" -name company.dump | wc -l) == 1 ]] || fail 'pre-migration backup'
 [[ $(find "$OAOS_COMPANY_KEY_BACKUP_DIR" -name company.env | wc -l) == 1 ]] || fail 'restricted key backup'
-bash -e -o pipefail -c 'python3 "$1" check-key "$2"' _ "$repo_root/editions/company/app/vault.py" "$HOME/.config/oaos-company/.env" || fail 'AES-GCM key presence'
+"${vault_cli[@]}" check-key "$HOME/.config/oaos-company/.env" || fail 'AES-GCM key presence'
 mv "$HOME/.config/oaos-company/.env" "$HOME/.config/oaos-company/.env.saved"
 printf 'PGDATABASE=%s\n' "$PGDATABASE" > "$HOME/.config/oaos-company/.env"
 chmod 600 "$HOME/.config/oaos-company/.env"
@@ -181,7 +189,6 @@ printf 'PASS: AES-256-GCM round trip, owner binding and nonce authentication\n'
 # rotation re-encrypts both to V2 without changing their generation and
 # retires V1 only after the database reads back zero rows on it.
 env_file="$HOME/.config/oaos-company/.env"
-vault="$repo_root/editions/company/app/vault.py"
 app_dir="$repo_root/editions/company/app"
 cat > "$temp_root/vault_fixture.py" <<'FIXTURE'
 import base64, os, sys, uuid
@@ -258,7 +265,7 @@ rot_versions() {
 # The runtime role cannot run the rotation functions.
 ! psql -X -q -v ON_ERROR_STOP=1 -c 'SELECT * FROM company.vault_key_usage()' >/dev/null 2>&1 || fail 'runtime read vault key usage'
 ! psql -X -q -v ON_ERROR_STOP=1 -c 'SELECT * FROM company.vault_key_inventory(9, 10)' >/dev/null 2>&1 || fail 'runtime read the vault inventory'
-python3 "$vault" rotate "$env_file" "$OAOS_COMPANY_KEY_BACKUP_DIR" > "$temp_root/rotate.out" 2>&1 || { cat "$temp_root/rotate.out" >&2; fail 'vault rotation to V2'; }
+"${vault_cli[@]}" rotate "$env_file" "$OAOS_COMPANY_KEY_BACKUP_DIR" > "$temp_root/rotate.out" 2>&1 || { cat "$temp_root/rotate.out" >&2; fail 'vault rotation to V2'; }
 grep -Fq 'vault rotation retired: current key version 2, 2 credentials re-encrypted' "$temp_root/rotate.out" || { cat "$temp_root/rotate.out" >&2; fail 'rotation summary'; }
 envelopes | python3 "$temp_root/vault_fixture.py" "$app_dir" check "$env_file" "$temp_root" 2 || fail 'rotated envelopes'
 grep -Fxq 'OAOS_COMPANY_VAULT_KEY_CURRENT=2' "$env_file" && ! grep -q '^OAOS_COMPANY_VAULT_KEY_V1=' "$env_file" || fail 'V1 retired, V2 current'
@@ -284,7 +291,7 @@ SELECT company.rotate_personal_secret(id, decode(repeat('ee', 40), 'hex'), decod
   FROM company.secrets WHERE org_id = '$bad_org' AND state = 'active';
 SQL
 code=0
-python3 "$vault" rotate "$env_file" "$OAOS_COMPANY_KEY_BACKUP_DIR" > "$temp_root/rotate-bad.out" 2>&1 || code=$?
+"${vault_cli[@]}" rotate "$env_file" "$OAOS_COMPANY_KEY_BACKUP_DIR" > "$temp_root/rotate-bad.out" 2>&1 || code=$?
 [[ $code == 3 ]] && grep -Fq 'Vault key rotation stopped' "$temp_root/rotate-bad.out" || { cat "$temp_root/rotate-bad.out" >&2; fail 'rotation with an unreadable envelope'; }
 [[ $(rot_versions) == 2,2 ]] || fail 'failed rotation moved rows'
 grep -q '^OAOS_COMPANY_VAULT_KEY_V2=' "$env_file" && grep -Fxq 'OAOS_COMPANY_VAULT_KEY_CURRENT=3' "$env_file" || fail 'old key kept while rotation is incomplete'
@@ -292,7 +299,7 @@ psql -X -q -v ON_ERROR_STOP=1 >/dev/null <<SQL || fail 'revoke unreadable envelo
 SELECT set_config('company.org_id', '$bad_org', false), set_config('company.member_id', '$bad_owner', false);
 SELECT company.revoke_personal_secret(id) FROM company.secrets WHERE org_id = '$bad_org' AND state = 'active';
 SQL
-python3 "$vault" rotate "$env_file" "$OAOS_COMPANY_KEY_BACKUP_DIR" > "$temp_root/rotate-resume.out" 2>&1 || { cat "$temp_root/rotate-resume.out" >&2; fail 'resumed rotation'; }
+"${vault_cli[@]}" rotate "$env_file" "$OAOS_COMPANY_KEY_BACKUP_DIR" > "$temp_root/rotate-resume.out" 2>&1 || { cat "$temp_root/rotate-resume.out" >&2; fail 'resumed rotation'; }
 grep -Fq 'vault rotation retired: current key version 3, 1 credentials re-encrypted' "$temp_root/rotate-resume.out" || { cat "$temp_root/rotate-resume.out" >&2; fail 'resumed rotation summary'; }
 ! grep -q '^OAOS_COMPANY_VAULT_KEY_V2=' "$env_file" || fail 'V2 retired after resume'
 [[ $(rot_versions) == 3 ]] || fail 'remaining credential on V3'
@@ -308,7 +315,7 @@ psql -X -q -v ON_ERROR_STOP=1 >/dev/null <<SQL || fail 'revoke unknown key versi
 SELECT set_config('company.org_id', '$bad_org', false), set_config('company.member_id', '$bad_owner', false);
 SELECT company.revoke_personal_secret(id) FROM company.secrets WHERE org_id = '$bad_org' AND state = 'active';
 SQL
-python3 "$vault" ensure-key "$env_file" || fail 'ensure-key after rotation'
+"${vault_cli[@]}" ensure-key "$env_file" || fail 'ensure-key after rotation'
 ! grep -q '^OAOS_COMPANY_VAULT_KEY_V1=' "$env_file" || fail 'ensure-key brought back a retired key'
 printf 'PASS: O5 vault rotation re-encrypts legacy and versioned envelopes, keeps generations, retires old keys only after read-back\n'
 

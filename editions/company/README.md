@@ -142,14 +142,15 @@ bash editions/company/install.sh --stage c05
 bash bootstrap/verify/company-verify.sh --phase c05 --read-back
 ```
 
-설치기는 전체 DB 덤프를 저장한 뒤 004 마이그레이션을 적용합니다. AES-256-GCM용 32바이트 키는 Company 전용 `.env`에 생성하며, 파일은 `0600`, 상위 디렉터리는 `0700`으로 유지합니다. 제한된 키 백업 디렉터리에 `.env` 사본을 보관합니다. 설치 재실행은 004 checksum과 기존 키를 확인하며 새 백업을 만들지 않습니다. 이미 적용된 DB에서 키가 없으면 새 키를 생성하지 않고 차단합니다. Python `cryptography` 모듈이 E에 있어야 합니다.
+설치기는 전체 DB 덤프를 저장한 뒤 004 마이그레이션을 적용합니다. AES-256-GCM용 32바이트 키는 Company 전용 `.env`에 생성하며, 파일은 `0600`, 상위 디렉터리는 `0700`으로 유지합니다. 제한된 키 백업 디렉터리에 `.env` 사본을 보관합니다. 설치 재실행은 004 checksum과 기존 키를 확인하며 새 백업을 만들지 않습니다. 이미 적용된 DB에서 키가 없으면 새 키를 생성하지 않고 차단합니다. AES-GCM은 검증된 `oaos-company` 바이너리(`oaos-company vault`, BUSL-1.1, [명세](../../docs/spec/company-vault.md))가 있으면 그것을, 없으면 `app/vault.py`와 Python `cryptography` 모듈을 씁니다. 두 구현은 명령·종료 코드·키 파일·봉투가 같아 서로 쓴 것을 읽습니다.
 
 개인 자격의 원문은 서비스 내부에서만 AES-256-GCM으로 암호화·복호화합니다. 추가 인증 데이터는 조직·owner·공급자·목적이며 각 암호화에 새 nonce를 사용합니다. SQL 함수는 암호문·nonce만 저장하고, 활성 owner와 활성 개인비서 문맥에서만 암호화된 봉투를 반환합니다. 비서 사용 판정은 자격 ID와 현재 세대를 함께 확인합니다. 회전은 암호문·nonce를 교체하고 세대를 올려 이전 세대 요청을 거부합니다. 철회는 암호문·nonce를 지우고 조회·사용·회전을 거부합니다. 비서 해제 때도 그 owner의 활성 자격을 함께 철회하며, 새 비서에 이전 자격이 재노출되지 않습니다. 저장·회전·철회 사건은 원문 없이 추가 전용 감사 행에 남습니다. 실제 외부 공급자의 토큰 무효화는 해당 연동 Phase에서 함께 수행해야 합니다.
 
 **Vault 키 버전과 회전(O5, 보정 024).** `.env`에는 `OAOS_COMPANY_VAULT_KEY_V<n>`이 하나 이상 있고 `OAOS_COMPANY_VAULT_KEY_CURRENT=<n>`(없으면 1)이 새 봉투에 쓸 버전입니다. 새 봉투는 추가 인증 데이터에 조직·owner·공급자·목적과 **키 버전**을 함께 묶고, 행의 `key_version`에 버전을 기록합니다. O5 이전에 버전 없이 봉인된 V1 봉투도 V1 키로 계속 열립니다. 회전은 운영자가 Company 계정에서 실행합니다.
 
 ```bash
-python3 editions/company/app/vault.py rotate ~/.config/oaos-company/.env "$OAOS_COMPANY_KEY_BACKUP_DIR"
+oaos-company vault rotate ~/.config/oaos-company/.env "$OAOS_COMPANY_KEY_BACKUP_DIR"
+# 바이너리가 없으면 같은 인자로: python3 editions/company/app/vault.py rotate ...
 systemctl --user restart oaos-company.service   # 새 현재 키로 봉인하도록 재시작
 ```
 
@@ -305,6 +306,7 @@ bash bootstrap/migrate/project-to-company.sh --source user@project-host --includ
 - `.env`와 자격 증명은 **복사하지 않습니다**. 이전 후 Company 게이트에서 다시 등록합니다.
 - 기존 대상은 `.backup-<timestamp>`로 보존한 뒤 교체하고, Project 원본은 건드리지 않습니다. 복구 지점은 실행 요약에 출력됩니다.
 - 공용 위키는 출처 ACL이 확인된 문서만 Company 게이트에서 색인하고, 개인 위키는 소유 확인 뒤 개인 namespace로 복사합니다. 테스트: `bash bootstrap/tests/project-to-company-migrate-smoke.sh`.
+- 검증된 `oaos-company` 바이너리가 있으면 스크립트는 같은 인자로 `oaos-company migrate project-to-company`에 넘깁니다(드라이런은 내려받지 않음, `OAOS_COMPANY_SHELL=1`이면 Shell). Rust 판은 모든 원본을 먼저 확인하고 모든 항목을 임시 경로로 받은 뒤에만 교체하므로, 원본이 하나라도 없거나 전송이 실패하면 아무것도 바꾸지 않습니다(Shell 판의 결함 D-P3, [명세](../../docs/spec/company-vault.md) §M).
 
 ## 파일 구성
 

@@ -7,6 +7,10 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path (the script
+# delegates to `oaos-company migrate project-to-company`); CI does both paths.
+export OAOS_BIN_OFFLINE=1
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN; fi
 script="$repo_root/bootstrap/migrate/project-to-company.sh"
 
 mkdir -p "$temp_root/home" "$temp_root/bin" \

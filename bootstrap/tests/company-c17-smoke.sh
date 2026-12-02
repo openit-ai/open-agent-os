@@ -8,6 +8,14 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path (CI does both
+# paths): the stages and read-back then use `oaos-company vault`, and so do the direct calls below.
+export OAOS_BIN_OFFLINE=1
+vault_cli=(python3 "$repo_root/editions/company/app/vault.py")
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then
+  OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN
+  vault_cli=("$SMOKE_OAOS_COMPANY_BIN" vault)
+fi
 mkdir -p "$temp_root/home/.oaos-install" "$temp_root/home/.config/oaos-company" \
   "$temp_root/bin" "$temp_root/backup" "$temp_root/key-backup" "$temp_root/rollback"
 chmod 700 "$temp_root/backup" "$temp_root/key-backup" "$temp_root/rollback"
@@ -115,7 +123,7 @@ printf 'PGDATABASE=%s\nOAOS_COMPANY_PG_SOCKET_DIR=/tmp\nPGPORT=%s\nOAOS_COMPANY_
   "$PGDATABASE" "$PGPORT" "$OAOS_COMPANY_BACKUP_DIR" "$OAOS_COMPANY_KEY_BACKUP_DIR" > "$HOME/.config/oaos-company/.env"
 chmod 600 "$HOME/.config/oaos-company/.env"
 # The C05 vault master key (C17 restores its backup in the recovery drill).
-python3 "$repo_root/editions/company/app/vault.py" ensure-key "$HOME/.config/oaos-company/.env" || fail 'vault key fixture'
+"${vault_cli[@]}" ensure-key "$HOME/.config/oaos-company/.env" || fail 'vault key fixture'
 
 # C17 requires C10, C15 and C16 in addition to the C02 host gates.
 code=0
