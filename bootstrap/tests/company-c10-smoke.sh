@@ -5,6 +5,15 @@
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 [[ -n ${PGPORT:-} ]] || { printf 'Temporary PostgreSQL (pg_virtualenv) is required.\n' >&2; exit 3; }
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path (CI does both
+# paths): the console under test is `oaos-company serve` and the C10 stage installs the unit for
+# the binary (docs/spec/company-service.md). The Python path keeps console_app.py.
+export OAOS_BIN_OFFLINE=1
+console_cmd=(python3 "$repo_root/editions/company/app/console_app.py")
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then
+  OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN
+  console_cmd=("$SMOKE_OAOS_COMPANY_BIN" serve)
+fi
 temp_root=$(mktemp -d)
 api_pid=''
 app_pid=''
@@ -181,7 +190,7 @@ chmod 600 "$HOME/.config/oaos-company/.env"
 
 # Start the console from the working tree so the installer's health read-back
 # sees the real HTTP routes before the unit is replaced.
-python3 "$repo_root/editions/company/app/console_app.py" > "$temp_root/app.log" 2>&1 &
+"${console_cmd[@]}" > "$temp_root/app.log" 2>&1 &
 app_pid=$!
 for _ in $(seq 1 50); do
   [[ $(curl --silent --max-time 1 http://127.0.0.1:8765/company/health 2>/dev/null || true) == ok ]] && break
@@ -226,8 +235,16 @@ bash "$repo_root/editions/company/install.sh" --stage c10 > "$temp_root/installe
 [[ -f $HOME/.config/oaos-company/console.conf ]] || fail 'setup link file'
 [[ $(stat -c %a "$HOME/.config/oaos-company/console.conf") == 600 ]] || fail 'setup link mode'
 grep -Fq 'OAOS_COMPANY_SETUP_URL=https://e.example.test/company/setup' "$HOME/.config/oaos-company/console.conf" || fail 'setup URL'
-grep -Fq 'ExecStart=/usr/bin/python3 ' "$HOME/.config/systemd/user/oaos-company.service" || fail 'unit ExecStart'
-grep -Fq 'console_app.py' "$HOME/.config/systemd/user/oaos-company.service" || fail 'unit console'
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then
+  grep -Fxq "ExecStart=$HOME/.local/lib/oaos-company/oaos-company serve" "$HOME/.config/systemd/user/oaos-company.service" || fail 'unit ExecStart (oaos-company serve)'
+  cmp -s "$SMOKE_OAOS_COMPANY_BIN" "$HOME/.local/lib/oaos-company/oaos-company" || fail 'unit binary copy'
+  [[ $(stat -c %a "$HOME/.local/lib/oaos-company/oaos-company") == 700 ]] || fail 'unit binary mode'
+else
+  grep -Fq 'ExecStart=/usr/bin/python3 ' "$HOME/.config/systemd/user/oaos-company.service" || fail 'unit ExecStart'
+  grep -Fq 'console_app.py' "$HOME/.config/systemd/user/oaos-company.service" || fail 'unit console'
+fi
+# Both paths keep the Python console files installed (fallback, R4 removes them).
+[[ -f $HOME/.local/lib/oaos-company/console_app.py && -f $HOME/.local/lib/oaos-company/project_api.py ]] || fail 'Python console fallback files'
 [[ $(stat -c %a "$HOME/.config/oaos-company/.env") == 600 ]] || fail 'env mode'
 
 # Before anyone completed G10 through the HTTPS link the login stays MANUAL.

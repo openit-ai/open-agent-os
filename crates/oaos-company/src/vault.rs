@@ -147,7 +147,7 @@ pub type Keys = BTreeMap<i64, Key>;
 
 /// `base64.b64decode(raw, validate=True)`: only the standard alphabet, canonical padding;
 /// the unused low bits of the last character may be set (Python ignores them).
-fn strict_engine() -> GeneralPurpose {
+pub(crate) fn strict_engine() -> GeneralPurpose {
     GeneralPurpose::new(
         &alphabet::STANDARD,
         GeneralPurposeConfig::new()

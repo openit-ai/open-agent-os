@@ -32,6 +32,46 @@ company_vault() {
   fi
 }
 
+# Console service (C09, C10; ADR 0003 R3-b, docs/spec/company-service.md). Prints the path of a
+# verified `oaos-company` whose `help` lists "oaos-company serve WORDS…" (WORDS: nothing for
+# C10, `--stage c09` for C09), else returns 4 and the stage keeps the Python console. The
+# binary connects with a native client that implements the common libpq variables only: an
+# EnvironmentFile ENV_FILE that sets a service file, client certificates, GSSAPI, a host list
+# or an SSL mode other than disable/allow/prefer keeps Python as well (the binary would refuse
+# to start). OAOS_COMPANY_SHELL=1 always uses Python; OAOS_COMPANY_BIN names a binary.
+company_service_bin() {
+  local env_file=$1
+  shift
+  [[ ${OAOS_COMPANY_SHELL:-0} != 1 ]] || return 4
+  if [[ -f $env_file ]]; then
+    if grep -E '^(PGSERVICE|PGSERVICEFILE|PGREQUIRESSL|PGSSL[A-Z]+|PGGSS[A-Z]+|PGKRBSRVNAME|PGTARGETSESSIONATTRS|PGLOADBALANCEHOSTS|PGCHANNELBINDING|PGREQUIREAUTH|PGREQUIREPEER)=.' "$env_file" |
+         grep -Evq '^PGSSLMODE=(disable|allow|prefer)$'; then
+      return 4
+    fi
+    ! grep -Eq '^(PGHOST|PGHOSTADDR|PGPORT)=.*,' "$env_file" || return 4
+  fi
+  (
+    . "$repo_root/bootstrap/lib/platform.sh" && . "$repo_root/bootstrap/lib/oaos-bin.sh" &&
+      os_detect >/dev/null 2>&1 && oaos_company_bin_for serve "$@"
+  ) 2>/dev/null
+}
+
+# ExecStart of the console unit: copy the verified binary next to the Python app (the unit
+# must not point into the download cache) or fall back to the Python file. Prints the line.
+company_service_exec_start() {
+  local env_file=$1 app_dir=$2 python_app=$3 bin
+  shift 3
+  if bin=$(company_service_bin "$env_file" "$@"); then
+    if ! cmp -s -- "$bin" "$app_dir/oaos-company"; then
+      install -m 700 "$bin" "$app_dir/oaos-company.tmp" &&
+        mv -f -- "$app_dir/oaos-company.tmp" "$app_dir/oaos-company" || return 1
+    fi
+    printf '%s\n' "$app_dir/oaos-company serve${*:+ $*}"
+  else
+    printf '%s\n' "/usr/bin/python3 $app_dir/$python_app"
+  fi
+}
+
 # Run a command as the local postgres maintenance account. libpq connection
 # variables of the Company runtime role are scrubbed so nothing leaks into or
 # redirects the maintenance connection; no credential is passed.

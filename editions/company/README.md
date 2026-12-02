@@ -324,7 +324,7 @@ editions/company/
 └── migrations/           # 001~024 + db-roles.sql·db-definers.sql·db-jobs.sql (라이선스·이름 변경: migrations/README.md)
 ```
 
-`bootstrap/verify/company-verify.sh`와 `bootstrap/migrate/project-to-company.sh`가 공개 진입점입니다. Company 실행 로그는 공용 설치 로그가 아니라 `~/.oaos/logs/company-<날짜>.log`에 남습니다(`OAOS_LOG_NAME`). Project 설치 상태를 읽는 곳은 `stages/c01.sh`의 `company_c01_project_ready` 하나입니다. C09 콘솔(`app/console.py`, 010 함수)은 C10이 `app/console_app.py`(011/020 함수)로 유닛을 교체하는 임시 콘솔이며, 두 앱은 HTTP 경로와 DB 계약이 달라 합치지 않았습니다.
+`bootstrap/verify/company-verify.sh`와 `bootstrap/migrate/project-to-company.sh`가 공개 진입점입니다. Company 실행 로그는 공용 설치 로그가 아니라 `~/.oaos/logs/company-<날짜>.log`에 남습니다(`OAOS_LOG_NAME`). Project 설치 상태를 읽는 곳은 `stages/c01.sh`의 `company_c01_project_ready` 하나입니다. C09 콘솔(`app/console.py`, 010 함수)은 C10이 `app/console_app.py`(011/020 함수)로 유닛을 교체하는 임시 콘솔이며, 두 앱은 HTTP 경로와 DB 계약이 달라 합치지 않았습니다. 검증된 `oaos-company` 바이너리가 있으면 C09·C10 유닛은 같은 경로·화면·SQL의 Rust 구현 `oaos-company serve [--stage c09]`를 실행하고, 없으면 Python 앱을 실행합니다(Python 파일은 대체 경로로 항상 설치, 명세 `docs/spec/company-service.md`).
 
 ### 마이그레이션 ↔ Phase
 

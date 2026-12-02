@@ -51,8 +51,10 @@ jobs:
     name: Company/Project smoke on the oaos-company binary path (Ubuntu 24.04 + distro PostgreSQL)
     # docs/spec/company-vault.md: the same suites with SMOKE_OAOS_COMPANY_BIN, so the C05/C17
     # stages, the C05 read-back and the direct vault calls use `oaos-company vault`, and the
-    # migration script delegates to `oaos-company migrate project-to-company`. A call-logging
-    # wrapper proves the binary path ran.
+    # migration script delegates to `oaos-company migrate project-to-company`.
+    # docs/spec/company-service.md: the C09/C10 stages install `oaos-company serve` units and the
+    # C09/C10 smoke serve the console from the binary. A call-logging wrapper proves the binary
+    # path ran; company-service-diff.sh sends the same requests to both consoles.
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -93,6 +95,11 @@ jobs:
             printf '::endgroup::\n'
           done
 
+      - name: Differential test — Python console vs oaos-company serve (same requests, same database)
+        run: |
+          OAOS_COMPANY_BIN=$PWD/target/release/oaos-company \
+            pg_virtualenv bash -e -o pipefail bootstrap/tests/company-service-diff.sh
+
       - name: The binary path ran (call log)
         run: |
           log=$RUNNER_TEMP/company-calls.log
@@ -102,4 +109,7 @@ jobs:
                       'company-c17-smoke vault ensure-key' 'company-c17-smoke vault check-backup' \
                       'project-to-company-migrate-smoke migrate project-to-company'; do
             grep -q "^$call " "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
+          done
+          for call in 'company-c09-smoke serve --stage c09' 'company-c10-smoke serve'; do
+            grep -qx "$call" "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
           done

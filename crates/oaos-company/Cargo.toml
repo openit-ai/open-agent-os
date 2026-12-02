@@ -4,7 +4,7 @@
 # Apache-2.0 default); the Apache-2.0 crates never depend on this one.
 [package]
 name = "oaos-company"
-description = "OAOS Company edition tool: Vault (AES-256-GCM envelopes, key rotation, backup check) and Project-to-Company migration"
+description = "OAOS Company edition tool: console service, Vault (AES-256-GCM envelopes, key rotation, backup check) and Project-to-Company migration"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -23,8 +23,20 @@ workspace = true
 # RustCrypto AEAD (Apache-2.0 OR MIT): the same AES-256-GCM as Python cryptography's AESGCM.
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.23"
+form_urlencoded = "1"
 getrandom = "0.4"
+hmac = "0.13"
+percent-encoding = "2"
+# Console service database: native client, simple-query protocol (the SQL text psql sends).
+postgres = "0.19"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = "1"
 serde_json = "1"
+sha2 = "0.11"
+tiny_http = "0.12"
+# Project API client (HTTPS with the system CA store, like Python urllib).
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
 # Constant-time key comparison (hmac.compare_digest in vault.py).
 subtle = "2"
 
