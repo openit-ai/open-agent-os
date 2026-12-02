@@ -46,12 +46,17 @@ for impl in rust shell; do
 done
 # Both mask the same lines, except `${NAME}` references: sed masks them, the single list keeps
 # them (a reference names a variable; config.yaml uses them on purpose) and masks only a default.
-differ=$(paste -d '\t' "$corpus" "$temp_root/rust.out" "$temp_root/shell.out" |
-  awk -F'\t' 'index($1, "${") == 0 && $2 != $3 {n++} END {print n + 0}')
-[[ $differ == 0 ]] || fail "rust and shell redact differ on $differ line(s) without \${} references"
-refs=$(grep -c '\${' "$corpus" || true)
-[[ $(grep -c '\${' "$temp_root/rust.out" || true) == "$refs" ]] || fail 'rust redact masked a ${NAME} reference'
-[[ $(printf 'api_key: ${KEY:-abcdefgh}\n' | "$OAOS_BIN" redact) == 'api_key: ${KEY:-[REDACTED]}' ]] || fail 'reference default not masked'
+# macOS Bash 3.2 cannot parse a quoted `${` inside $(...), so the literals live in variables.
+ref_text='$''{'
+ref_re='\$\{'
+ref_awk='index($1, ref) == 0 && $2 != $3 {n++} END {print n + 0}'
+ref_in='api_key: $''{KEY:-abcdefgh}'
+ref_out='api_key: $''{KEY:-[REDACTED]}'
+differ=$(paste -d '\t' "$corpus" "$temp_root/rust.out" "$temp_root/shell.out" | awk -F'\t' -v ref="$ref_text" "$ref_awk")
+[[ $differ == 0 ]] || fail "rust and shell redact differ on $differ line(s) without references"
+refs=$(grep -c -- "$ref_re" "$corpus" || true)
+[[ $(grep -c -- "$ref_re" "$temp_root/rust.out" || true) == "$refs" ]] || fail 'rust redact masked a NAME reference'
+[[ $(printf '%s\n' "$ref_in" | "$OAOS_BIN" redact) == "$ref_out" ]] || fail 'reference default not masked'
 
 # 2. Detection: oaos scan-secrets counts the same lines as the verifiers' Python scan.
 rust_lines=$({ "$OAOS_BIN" scan-secrets --list "$corpus" || true; } | tail -n +2 | wc -l | tr -d ' ')
