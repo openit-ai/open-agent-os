@@ -171,9 +171,19 @@ platform_linux_secret_protect() {
   if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info "Would protect $1."; return 0; fi
   chmod 600 "$1"
 }
+# Secret-file check (C-46): `oaos platform file-check` is the one rule for Linux and macOS;
+# the Shell checks below are the fallback without a verified binary.
+platform_unix_file_check_bin() {
+  local bin
+  declare -F oaos_bin_for >/dev/null 2>&1 || return 4
+  bin=$(oaos_bin_for platform file-check) || return 4
+  "$bin" platform file-check "$1" 2>/dev/null
+}
 platform_linux_secret_check() {
   platform_linux platform_secret_check || return 3
-  local parent mode
+  local parent mode code=0
+  platform_unix_file_check_bin "$1" || code=$?
+  ((code == 4)) || return "$code"
   [[ -f $1 && -O $1 && $(platform_file_mode "$1") == 600 ]] || return 1
   parent=$(dirname "$1")
   [[ -d $parent && -x $parent ]] || return 1
@@ -184,12 +194,8 @@ platform_linux_secret_check() {
 platform_linux_sha256() { platform_linux platform_sha256 || return 3; sha256sum "$1" | awk '{print $1}'; }
 platform_linux_atomic_write() {
   platform_linux platform_atomic_write || return 3
-  if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info "Would atomically write $1."; return 0; fi
-  local tmp
-  tmp=$(mktemp "$1.tmp.XXXXXX") || return 1
-  if cat > "$tmp" && platform_secret_protect "$tmp" && mv -f -- "$tmp" "$1"; then return 0; fi
-  rm -f -- "$tmp"
-  return 1
+  # C-47: same contract as macOS/Windows — protection is read back and any failure is 3.
+  platform_portable_atomic_write "$1"
 }
 
 platform_linux_gateway_install() {
@@ -389,9 +395,17 @@ platform_macos_secret_protect() {
   chmod 600 "$1" && platform_macos_secret_check "$1"
 }
 platform_macos_secret_check() {
+  local parent mode code=0
+  platform_unix_file_check_bin "$1" || code=$?
+  ((code == 4)) || return "$code"
   [[ -f $1 && $(platform_macos_file_mode "$1") == 600 ]] || return 1
   [[ $(stat -f '%u' "$1") == $(id -u) ]] || return 1
-  [[ -x $(dirname "$1") ]]
+  parent=$(dirname "$1")
+  [[ -d $parent && -x $parent ]] || return 1
+  # C-46: a directory others can write lets them replace the file (same rule as Linux).
+  mode=$(platform_macos_file_mode "$parent") || return 1
+  [[ $mode =~ ^[0-7]{3,4}$ ]] || return 1
+  (( (8#$mode & 0022) == 0 ))
 }
 platform_macos_sha256() { shasum -a 256 "$1" | awk '{print $1}'; }
 platform_macos_atomic_write() { platform_portable_atomic_write "$1"; }
@@ -704,10 +718,14 @@ platform_windows_listeners() {
 }
 # 0 when every listed address is loopback (127.0.0.0/8, ::1, localhost).
 platform_listeners_loopback_only() {
-  local address
+  local address bin
+  if declare -F oaos_bin_for >/dev/null 2>&1 && bin=$(oaos_bin_for platform loopback-only); then
+    "$bin" platform loopback-only "$@"
+    return
+  fi
   for address in "$@"; do
     case $address in
-      127.*|'[::1]':*|::1:*|localhost:*) ;;
+      127.*|'[::1]':*|::1:*|localhost:*|'[::ffff:127.'*) ;;
       *) return 1 ;;
     esac
   done

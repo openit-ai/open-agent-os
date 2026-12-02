@@ -37,6 +37,18 @@ oaos_mail_login() {
     [[ -z $port ]] || plain=1
   fi
   [[ -n $port ]] || { if [[ $kind == imap ]]; then port=993; else port=587; fi; }
+  # `oaos probe mail` (crates/oaos/src/probe.rs) when a verified binary has it; Python otherwise.
+  local bin args
+  if declare -F oaos_bin_for >/dev/null 2>&1 && bin=$(oaos_bin_for probe mail); then
+    args=(probe mail "$kind" --login "$address" --host "$host" --port "$port" --timeout "${OAOS_MAIL_TIMEOUT:-15}")
+    ((plain)) && args+=(--plain)
+    local out code=0
+    out=$(printf '%s' "$password" | "$bin" "${args[@]}" 2>/dev/null) || code=$?
+    password=''
+    printf '%s' "${out:-connection failed}"
+    ((code == 0))
+    return
+  fi
   printf '%s' "$password" | OAOS_MAIL_KIND=$kind OAOS_MAIL_LOGIN=$address OAOS_MAIL_SERVER=$host \
     OAOS_MAIL_PORT=$port OAOS_MAIL_PLAIN=$plain OAOS_MAIL_WAIT=${OAOS_MAIL_TIMEOUT:-15} oaos_python -c '
 import imaplib, os, smtplib, socket, ssl, sys

@@ -166,7 +166,7 @@ grep -Fq 'SLACK_BOT_TOKEN=xoxb-adapters-test-0123456789' "$HOME/.config/oaos-com
 # Without a recorded round-trip with the real service the phase stays applied.
 code=0
 bash "$verify" --phase c11 --read-back > "$temp_root/slack-manual" || code=$?
-[[ $code == 3 ]] || fail 'C11 verified without an external round-trip'
+[[ $code == 2 ]] || fail 'C11 without an external round-trip must stay MANUAL (exit 2)'
 grep -Fq 'Summary: PASS=6 FAIL=0 MANUAL=1 SKIP=0' "$temp_root/slack-manual" || fail 'C11 MANUAL summary'
 [[ $(python3 - "$HOME/.oaos-install/company-state.json" <<'PY'
 import json, sys

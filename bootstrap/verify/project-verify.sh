@@ -8,6 +8,8 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$repo_root/bootstrap/lib/platform.sh"
 # shellcheck source=bootstrap/lib/secret.sh
 . "$repo_root/bootstrap/lib/secret.sh"
+# shellcheck source=bootstrap/lib/verify-report.sh
+. "$repo_root/bootstrap/lib/verify-report.sh"
 # shellcheck source=bootstrap/lib/mail.sh
 . "$repo_root/bootstrap/lib/mail.sh"
 # shellcheck source=editions/project/lib.sh
@@ -59,14 +61,6 @@ os_detect >/dev/null || exit 3
 
 home=$(oaos_home)
 hermes_home=$(platform_hermes_home)
-labels=()
-statuses=()
-evidence=()
-record() { labels+=("$1"); statuses+=("$2"); evidence+=("$3"); }
-manual_or_confirmed() {
-  if [[ $confirmed == *" $2 "* ]]; then record "$1" PASS "Owner confirmed: $3"
-  else record "$1" MANUAL "$4"; fi
-}
 cleanup_verify_temp() { [[ -z ${doctor_dir:-} ]] || rm -rf -- "$doctor_dir"; }
 trap cleanup_verify_temp EXIT
 config_value() { hermes config get --raw "$1" 2>/dev/null || true; }
@@ -454,33 +448,5 @@ else record 'Portal route' FAIL 'The portal HTTPS route to /api/portal/ failed; 
 manual_or_confirmed 'Portal approval flow' portal-flow 'an application was approved from Mattermost and the result mail arrived' \
   'Apply on the portal, approve from the Mattermost DM, and check the code and result mails; rerun with --confirm portal-flow'
 
-pass=0 fail=0 manual=0 skip=0
-for status in "${statuses[@]}"; do
-  case $status in PASS) ((pass+=1));; FAIL) ((fail+=1));; MANUAL) ((manual+=1));; SKIP) ((skip+=1));; esac
-done
-
-if ((json)); then
-  for i in "${!labels[@]}"; do
-    printf '%s\t%s\t%s\t%s\n' "$((i+1))" "${labels[$i]}" "${statuses[$i]}" "${evidence[$i]}"
-  done | oaos_python -c '
-import json, sys
-rows = []
-for line in sys.stdin:
-    number, label, status, evidence = line.rstrip("\n").split("\t", 3)
-    rows.append(dict(number=int(number), check=label, status=status, evidence=evidence))
-summary = {key: sum(row["status"] == key for row in rows) for key in ("PASS", "FAIL", "MANUAL", "SKIP")}
-print(json.dumps({"checks": rows, "summary": summary}, ensure_ascii=False))
-'
-else
-  printf '%-3s %-22s %-7s %s\n' '#' CHECK RESULT EVIDENCE
-  for i in "${!labels[@]}"; do
-    printf '%-3s %-22s %-7s %s\n' "$((i+1))" "${labels[$i]}" "${statuses[$i]}" "${evidence[$i]}"
-  done
-  printf 'Summary: PASS=%s FAIL=%s MANUAL=%s SKIP=%s\n' "$pass" "$fail" "$manual" "$skip"
-  if ((fail == 0 && manual > 0)); then
-    printf 'MANUAL pending: %s check(s) need human evidence; installation is not complete until they pass.\n' "$manual"
-  fi
-fi
-if ((fail > 0)); then exit 1; fi
-if ((manual > 0)); then exit 2; fi
-exit 0
+verify_report "$json"
+exit $?

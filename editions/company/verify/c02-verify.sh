@@ -210,7 +210,7 @@ company_c02_verify() {
   if ! company_c02_rebooted; then
     printf '%-27s MANUAL\n' 'Safe reboot and recovery'
     printf 'Summary: PASS=%s FAIL=0 MANUAL=1 SKIP=0\n' "$pass"
-    return 3
+    return 2  # MANUAL: waiting for a person (ADR 0003 §4)
   fi
   company_c02_check 'Post-reboot service' company_c02_unit_ready oaos-company.service
   company_c02_check 'Post-reboot HTTPS' company_c02_https

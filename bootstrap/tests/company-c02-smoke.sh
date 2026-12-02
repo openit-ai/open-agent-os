@@ -187,7 +187,7 @@ bash "$install" --stage c02 > /dev/null || fail 'rerun'
 [[ $(grep -Fc 'reload' "$OAOS_C02_CALLS") == 1 ]] || fail 'unneeded reload'
 code=0
 bash "$verify" --phase c02 --read-back > "$temp_root/verify-before" || code=$?
-[[ $code == 3 ]] || fail 'same-boot read-back should wait'
+[[ $code == 2 ]] || fail 'same-boot read-back should wait for the safe reboot (MANUAL, exit 2)'
 printf 'prior-boot-id\n' > "$HOME/.config/oaos-company/initial-boot-id"
 env -i PATH="$PATH" HOME="$HOME" OAOS_C02_CALLS="$OAOS_C02_CALLS" OAOS_NO_LOG_FILE=1 bash "$verify" --phase c02 --read-back > "$temp_root/verify-after" || fail 'post-reboot read-back mock with fresh environment'
 python3 - "$HOME/.oaos-install/company-state.json" <<'PY' || fail 'verified state'

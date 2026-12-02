@@ -59,6 +59,10 @@ jobs:
       # docs/spec/oaos-cli.md C-11/C-12: one secret-pattern list (oaos redact / scan-secrets).
       - name: Secret patterns — oaos, sed and Python agree
         run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/secrets-diff.sh
+      - name: Platform decisions — oaos and the Shell fallback agree
+        run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/platform-diff.sh
+      - name: Verify report — oaos and the Shell engine agree
+        run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/verify-report-diff.sh
       # The same smoke tests on the binary path (the Shell fallback runs in cross-platform.yml).
       - name: Personal smoke on the oaos binary path
         run: |
@@ -109,6 +113,13 @@ jobs:
           if command -v sha256sum >/dev/null; then sha256sum oaos-* > SHA256SUMS-${{ matrix.target }}
           else shasum -a 256 oaos-* > SHA256SUMS-${{ matrix.target }}; fi
           cat SHA256SUMS-${{ matrix.target }}
+      # docs/spec/oaos-cli.md C-43..C-51 on the real host lane (Linux, macOS): the binary and the
+      # Shell fallback decide the same; also the secret patterns on each OS.
+      - name: Platform decisions match the Shell fallback
+        if: runner.os != 'Windows'
+        run: |
+          OAOS_BIN=$PWD/target/${{ matrix.target }}/release/oaos bash bootstrap/tests/platform-diff.sh
+          OAOS_BIN=$PWD/target/${{ matrix.target }}/release/oaos bash bootstrap/tests/secrets-diff.sh
       - uses: actions/upload-artifact@v4
         with:
           name: oaos-${{ matrix.target }}

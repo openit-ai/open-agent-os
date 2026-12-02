@@ -106,7 +106,7 @@
 | `editions/project/install.sh` | 같음 | 같음 | 같음 | 같음 | — | 스킬, `project-smoke.sh` | 없음 |
 | `editions/company/install.sh` | 단계 적용 | 오류 | — | 차단 | — | Company 스모크, Company README | 없음(2를 쓰지 않음) |
 | `personal-verify.sh`·`project-verify.sh` | 모두 PASS | FAIL | MANUAL | 실행 불가 | — | 설치기(C-87), 스킬, 스모크 | 없음. 3의 뜻("실행 불가")은 BLOCKED로 읽는다 |
-| `company-verify.sh` | 통과 | 실패 | — | **선행 조건 차단 또는 사람 확인 대기** | — | `evidence.py`(종료 코드 기록), Company 스모크(이 스크립트 호출 46곳, 설치기·검증기를 합친 `== 3` 확인 74곳), Company README | **바뀜**: 3을 "확인 대기 → 2"와 "차단 → 3"으로 나눠야 한다. 단계별 `cNN-verify.sh`, 스모크 기대값, README, 증거 해석을 함께 고친다 |
+| `company-verify.sh` | 통과 | 실패 | — | **선행 조건 차단 또는 사람 확인 대기** | — | `evidence.py`(종료 코드 기록), Company 스모크(이 스크립트 호출 46곳, 설치기·검증기를 합친 `== 3` 확인 74곳), Company README | **바뀜 → 반영(2026-12-02, §16)**: MANUAL 6곳(C02 안전 재부팅, C10 실제 관리자 로그인, C11~C14 외부 왕복, C17 인계 증거 2곳·외부 왕복 증거)은 2, 게이트 차단은 3 |
 | `bootstrap/bin/oaos-secret-set` | 저장 | 잘못된 입력 | — | 보호 실패 | — | 설치기 게이트 안내, 스모크 | 없음 |
 | 설치 단계 함수(내부) | 완료 | 실패 | — | 차단 | 4 = 선택 안 함(`SKIP`) | 설치기 루프(`install.sh:707-711`) | `oaos` CLI 밖으로 4를 내보내지 않는다(내부 전용으로 유지) |
 | `platform_path himalaya`(W)·`platform_watchdog_check`(W) | — | — | — | 차단 | 4 = 이 레인에 없음 | verify, Personal 설치기 | 같음(내부 전용) |
@@ -196,3 +196,26 @@
 - 사용처: `common.sh` `redact`(검증된 바이너리가 이 셸에서 이미 확인됐을 때만, 줄마다 다시 확인하지 않음 — `oaos_bin_for`), 두 verifier의 하네스·비밀값 위생·config 검사(`oaos_secret_scan`). 바이너리가 없으면 기존 sed·grep·Python을 쓴다. 위키 pre-commit 훅은 저장소 밖에서 돌므로 자체 패턴을 유지한다.
 - 하네스 검사가 `sk-`·`ghp_`·Telegram만 보던 공백이 사라졌다(통합 목록 전체를 본다). 하네스 템플릿·cookbook·faq에서 오탐 0건 확인.
 - 시험: `secrets-diff.sh`(생성한 400줄에서 Rust·sed 마스킹 일치·잔여 0, 탐지 줄 수가 verifier Python 검사와 일치, 주석·종료 코드·값 미출력). 스모크 6종을 바이너리 경로(`SMOKE_OAOS_BIN`)와 대체 경로 양쪽으로 통과. CI `rust.yml`에 두 단계 추가.
+
+## 15. R2 4단계 진행 (2026-12-02)
+
+- `oaos platform detect | arch | hermes-home | path NAME | sha256 FILE | file-check FILE | loopback-only ADDR...`(읽기 전용).
+- **결함 3(C-46) 수정**: 비밀 파일 확인을 Linux·macOS 한 규칙으로 맞췄다. 일반 파일(심볼릭 링크 아님)·본인 소유·600, 상위 디렉터리는 들어갈 수 있고 그룹·기타가 쓸 수 없어야 한다. Shell macOS 대체 경로에도 상위 디렉터리 쓰기 검사를 넣었다. 기존 Shell은 링크의 자체 권한(777)을 읽어 링크를 거부하고 있었고, Rust도 같은 결과(거부)로 맞췄다.
+- **결함 4(C-47) 수정**: Linux 원자적 쓰기도 쓴 뒤 보호 상태를 다시 읽고, 실패하면 3을 돌려준다(macOS·Windows와 같음).
+- 루프백 판정에 IPv4 대응 주소(`[::ffff:127.x]`)를 더했다.
+- 연결: `platform_linux_secret_check`·`platform_macos_secret_check`·`platform_listeners_loopback_only`가 검증된 바이너리를 먼저 쓴다. **SHA-256은 Shell 구현을 유지한다** — 바이너리 자신의 체크섬을 확인하는 데 쓰이므로 그 바이너리에 맡기면 신뢰 기준이 순환한다. 리스너 목록 수집(`ss`·`lsof`·`netstat`)과 Windows ACL 확인은 외부 명령을 감싸는 일이라 Shell에 둔다(W에서 `file-check`는 3).
+- 시험: `platform-diff.sh`(파일 6가지 권한 × 상위 디렉터리 8가지 권한 × 일반·링크·없음, 루프백 9가지, 경로 표·Hermes 홈·OS·CPU·SHA-256 — 91건이 Shell 대체 판정과 일치). CI는 Linux(`check`)와 Linux·macOS 실제 빌드 대상(`build`)에서 돈다.
+
+## 16. R2 5단계 진행 (2026-12-02)
+
+- `oaos verify report [--json]`: verifier가 넘긴 `check<TAB>status<TAB>evidence` 행으로 표·JSON을 만들고 종료 코드를 정한다(0 모두 PASS·SKIP, 2 MANUAL 대기, 1 FAIL, 형식이 깨진 행 3). 근거 문구는 `oaos redact`로 한 번 더 가린다(C-80). 출력은 이전 Shell `printf` 표·Python `json.dumps`와 바이트 단위로 같다.
+- **C-86 해소**: 판정 엔진(`record`·`manual_or_confirmed`·집계·출력·종료 코드)을 `bootstrap/lib/verify-report.sh` 한 벌로 모았다. 두 verifier는 이 파일을 불러 쓰고 마지막에 `verify_report "$json"`만 부른다. 바이너리가 없으면 같은 파일의 Shell 구현을 쓴다(Project도 Python이 없으면 표로 대체 — 이전에는 Python을 전제로 했다). 근거 문구의 탭·줄바꿈은 공백으로 바꾼다.
+- **결함 6 수정(Company 종료 코드 통일)**: MANUAL을 3으로 내던 6곳을 2로 바꿨다. 게이트 차단만 3이다. 스모크 기대값 3곳(C02·C10·C11)·증거 시험·`company-verify.sh` 사용법·Company README·스킬 `oaos-bootstrap` Phase 4(3 BLOCKED 추가)를 함께 고쳤다.
+- 시험: `verify-report-diff.sh`(무작위 보고서 120건에서 표·JSON 바이트 일치·종료 코드 일치, 근거 마스킹, 깨진 행 3, 탭·줄바꿈 평탄화). Personal·Project 스모크 6종(두 경로), Company 스모크 14종(DB 11종은 `pg_virtualenv`) 통과.
+
+## 17. R2 6단계 진행 (2026-12-02)
+
+- `oaos probe telegram [--api-base URL] [--timeout S] < 토큰` — `getMe` 결과 `valid`·`HTTP <코드>`·`rejected`·`network error`(종료 0·1·3). `oaos probe mail imap|smtp --login 주소 --host 호스트 [--port N] [--timeout S] < 비밀번호` — IMAP 993 TLS(직접 LOGIN, 따옴표·역슬래시 이스케이프, 줄바꿈 든 값 거부)·SMTP 587 STARTTLS(lettre, `test_connection`이 인증까지 함). 결과 `login succeeded`·`login rejected`·`connection failed`. 비밀값은 표준입력으로만 받는다. 평문 연결(`--plain`, `http://`)은 `OAOS_TEST_MODE=1`일 때만 허용한다(C-70·C-73).
+- 연결: `oaos_mail_login`이 검증된 바이너리를 먼저 쓴다(메일 확인의 Python 의존 제거). Telegram은 Shell `curl` 경로를 유지한다 — 스모크가 `curl`을 모의하므로 바이너리 경로에서 실제 Telegram 서버로 나가지 않게 하려는 것이다. `oaos probe telegram`은 7단계 이후 Rust 설치 진입점이 쓴다.
+- `oaos_bin_supports`가 이미 읽은 `help` 결과를 재사용한다(메일 스모크 한 번에 `help` 158회 → 처음 1회).
+- 시험: Rust 단위 시험(로컬 가짜 HTTP·IMAP 서버로 성공·거부·네트워크 실패·평문 거부). 메일 스모크를 바이너리 경로에서 돌려 `probe mail` 호출(IMAP 9·SMTP 7회)과 결과를 확인했다.

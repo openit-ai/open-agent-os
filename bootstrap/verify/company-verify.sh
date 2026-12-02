@@ -15,7 +15,8 @@ export OAOS_STAGES="${stages[*]}"
 
 usage() {
   printf 'Usage: bash bootstrap/verify/company-verify.sh --phase cNN --read-back
-C01 through C17 read-back implemented. Exit: 0 = passed; 3 = prerequisite/manual pending; 1 = failed.
+C01 through C17 read-back implemented. Exit: 0 = passed; 1 = failed; 2 = MANUAL (waiting for a person:
+safe reboot, real administrator login, external round-trip, handover evidence); 3 = BLOCKED (prerequisite gate).
 '
 }
 phase=''

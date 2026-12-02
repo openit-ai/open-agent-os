@@ -8,8 +8,11 @@
 
 use std::fmt::Write as _;
 
+pub mod platform;
+pub mod probe;
 pub mod secrets;
 pub mod state;
+pub mod verify;
 
 pub const NAME: &str = env!("CARGO_PKG_NAME");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -52,12 +55,43 @@ pub enum Command {
     },
     /// Copy standard input to standard output with secret-like values masked.
     Redact,
+    /// Read-only platform decisions (`oaos platform ...`).
+    Platform(PlatformCmd),
+    /// Telegram getMe with the token on stdin.
+    ProbeTelegram {
+        api_base: String,
+        timeout: u64,
+    },
+    /// IMAP/SMTP login with the password on stdin.
+    ProbeMail {
+        kind: String,
+        login: String,
+        host: String,
+        port: Option<u16>,
+        plain: bool,
+        timeout: u64,
+    },
+    /// Verify report: rows on stdin → table or JSON, exit 0/1/2 (3 on malformed rows).
+    VerifyReport {
+        json: bool,
+    },
     /// Count secret-like values in files, directories or `-` (stdin); never print them.
     ScanSecrets {
         paths: Vec<String>,
         opts: secrets::ScanOpts,
         list: bool,
     },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PlatformCmd {
+    Detect,
+    Arch,
+    HermesHome,
+    Path(String),
+    Sha256(String),
+    FileCheck(String),
+    LoopbackOnly(Vec<String>),
 }
 
 /// Exit code when the check could not run (unreadable input): BLOCKED.
@@ -102,6 +136,15 @@ where
             Ok(Command::Redact)
         }
         Some("scan-secrets") => parse_scan(iter),
+        Some("platform") => parse_platform(iter),
+        Some("probe") => parse_probe(iter),
+        Some("verify") => match (iter.next(), iter.next(), iter.next()) {
+            (Some("report"), None, None) => Ok(Command::VerifyReport { json: false }),
+            (Some("report"), Some("--json"), None) => Ok(Command::VerifyReport { json: true }),
+            _ => Err(UsageError(
+                "usage: oaos verify report [--json] < rows".into(),
+            )),
+        },
         Some(other) => Err(UsageError(format!("unknown command: {other}"))),
     }
 }
@@ -138,6 +181,78 @@ fn parse_env<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, Usa
             "usage: oaos env get KEY [--file PATH] | oaos env dump --json [--file PATH]".into(),
         )),
     }
+}
+
+fn parse_probe<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
+    let usage = || {
+        UsageError(
+            "usage: oaos probe telegram [--api-base URL] [--timeout S] < token | \
+             oaos probe mail imap|smtp --login ADDRESS --host HOST [--port N] [--plain] [--timeout S] < password"
+                .into(),
+        )
+    };
+    let sub = iter.next().ok_or_else(usage)?;
+    let kind = if sub == "mail" {
+        iter.next().ok_or_else(usage)?.to_owned()
+    } else {
+        String::new()
+    };
+    let (mut api_base, mut timeout, mut login, mut host, mut port, mut plain) = (
+        "https://api.telegram.org".to_owned(),
+        15_u64,
+        None,
+        None,
+        None,
+        false,
+    );
+    while let Some(arg) = iter.next() {
+        let mut value = || iter.next().map(str::to_owned).ok_or_else(usage);
+        match arg {
+            "--api-base" => api_base = value()?,
+            "--timeout" => timeout = value()?.parse().map_err(|_| usage())?,
+            "--login" => login = Some(value()?),
+            "--host" => host = Some(value()?),
+            "--port" => port = Some(value()?.parse().map_err(|_| usage())?),
+            "--plain" => plain = true,
+            _ => return Err(usage()),
+        }
+    }
+    match sub {
+        "telegram" if login.is_none() && host.is_none() && port.is_none() && !plain => {
+            Ok(Command::ProbeTelegram { api_base, timeout })
+        }
+        "mail" if (kind == "imap" || kind == "smtp") => Ok(Command::ProbeMail {
+            kind,
+            login: login.ok_or_else(usage)?,
+            host: host.ok_or_else(usage)?,
+            port,
+            plain,
+            timeout,
+        }),
+        _ => Err(usage()),
+    }
+}
+
+fn parse_platform<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
+    let sub = iter.next();
+    let rest: Vec<String> = iter.map(str::to_owned).collect();
+    let cmd = match (sub, rest.as_slice()) {
+        (Some("detect"), []) => PlatformCmd::Detect,
+        (Some("arch"), []) => PlatformCmd::Arch,
+        (Some("hermes-home"), []) => PlatformCmd::HermesHome,
+        (Some("path"), [name]) => PlatformCmd::Path(name.clone()),
+        (Some("sha256"), [file]) => PlatformCmd::Sha256(file.clone()),
+        (Some("file-check"), [file]) => PlatformCmd::FileCheck(file.clone()),
+        (Some("loopback-only"), addrs) => PlatformCmd::LoopbackOnly(addrs.to_vec()),
+        _ => {
+            return Err(UsageError(
+                "usage: oaos platform detect | arch | hermes-home | path NAME | sha256 FILE | \
+                 file-check FILE | loopback-only ADDR..."
+                    .into(),
+            ));
+        }
+    };
+    Ok(Command::Platform(cmd))
 }
 
 fn parse_scan<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
@@ -304,6 +419,28 @@ pub fn help_text() -> String {
                                    exit 0 none, 1 found, 3 unreadable input. --ignore-comments skips\n  \
                                    lines starting with #, --exclude DIR skips a directory name,\n  \
                                    --list also prints path:line of each match\n  \
+         {NAME} platform detect    Print the lane (linux, macos, windows-gitbash); exit 3 unsupported\n  \
+         {NAME} platform arch | hermes-home | path NAME\n  \
+                                   Print the CPU (x86_64, arm64), the Hermes home or a platform path\n  \
+                                   (state logs backups cache wiki relay himalaya scripts bin)\n  \
+         {NAME} platform sha256 FILE\n  \
+                                   Print the file's SHA-256 (lowercase hex)\n  \
+         {NAME} platform file-check FILE\n  \
+                                   0 when FILE is owner-only (600, own account, parent not group/other\n  \
+                                   writable); 1 otherwise (reason on stderr); 3 on Windows (ACLs: Shell)\n  \
+         {NAME} platform loopback-only ADDR...\n  \
+                                   0 when every listener address is loopback, 1 otherwise\n  \
+         {NAME} probe telegram [--api-base URL] [--timeout S] < TOKEN\n  \
+                                   Telegram getMe with the token on stdin; prints valid, HTTP <code>,\n  \
+                                   rejected or network error; exit 0 valid, 1 rejected, 3 network\n  \
+         {NAME} probe mail imap|smtp --login ADDRESS --host HOST [--port N] [--timeout S] < PASSWORD\n  \
+                                   IMAP 993 TLS / SMTP 587 STARTTLS login, password on stdin; prints\n  \
+                                   login succeeded, login rejected or connection failed (exit 0/1/3).\n  \
+                                   --plain only with OAOS_TEST_MODE=1 (smoke-test servers)\n  \
+         {NAME} verify report [--json]\n  \
+                                   Read check<TAB>status<TAB>evidence rows on stdin; print the table\n  \
+                                   (or JSON); exit 0 all PASS/SKIP, 2 MANUAL pending, 1 any FAIL,\n  \
+                                   3 malformed rows. Evidence is masked (oaos redact)\n  \
          {NAME} help               Print this help (read-only)\n\
          \n\
          No command changes files or services yet. State-changing commands added\n\

@@ -154,7 +154,7 @@ company_c10_verify() {
     printf 'Summary: PASS=4 FAIL=0 MANUAL=1 SKIP=0\n'
     stage_mark c10 applied 'C10 G10 SQL contract passed; real administrator login over HTTPS pending'
     info 'Open the HTTPS G10 link, confirm the administrator and two mappings, then rerun the read-back.'
-    return 3
+    return 2  # MANUAL: waiting for a person (ADR 0003 §4)
   fi
   # The contract must have passed on this E before G10 completed (MANUAL run).
   if [[ ! -s $HOME/.config/oaos-company/g10-contract-passed ]]; then
