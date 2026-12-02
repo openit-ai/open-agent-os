@@ -76,6 +76,40 @@ jobs:
       - name: Smoke with the Python implementation (Rust reads its database)
         run: OAOS_PORTAL_IMPL=python OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
 
+  company:
+    name: Company tool (oaos-company, BUSL-1.1) — Python/Shell vs Rust
+    needs: check
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # ADR 0003 §4 license boundary: no Apache-2.0 crate depends on the BUSL-1.1 crate.
+      - name: Apache crates do not depend on oaos-company
+        run: |
+          for crate in oaos oaos-env oaos-portal; do
+            ! cargo tree --locked -p "$crate" -e normal,build --prefix none | grep -q '^oaos-company ' ||
+              { echo "$crate depends on oaos-company"; exit 1; }
+          done
+      - name: Build oaos-company
+        run: cargo build --release --locked -p oaos-company
+      - name: Python cryptography (reference implementation vault.py)
+        run: python3 -c 'import cryptography' || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-cryptography; }
+      # docs/spec/company-vault.md V-01..V-07: key files, envelopes, rotation, check-backup.
+      - name: Vault — Python and Rust agree (fake maintenance psql)
+        run: OAOS_COMPANY_BIN=$PWD/target/release/oaos-company bash bootstrap/tests/company-vault-diff.sh < /dev/null
+      # docs/spec/company-vault.md M-01..M-06, including the D-P3 fix.
+      - name: Project-to-Company migration — Shell and Rust agree
+        run: OAOS_COMPANY_BIN=$PWD/target/release/oaos-company bash bootstrap/tests/company-migrate-diff.sh < /dev/null
+      - name: Migration smoke on the oaos-company binary path
+        run: |
+          printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$RUNNER_TEMP/company-calls.log" "$PWD/target/release/oaos-company" > "$RUNNER_TEMP/oaos-company"
+          chmod 700 "$RUNNER_TEMP/oaos-company"
+          SMOKE_OAOS_COMPANY_BIN=$RUNNER_TEMP/oaos-company bash bootstrap/tests/project-to-company-migrate-smoke.sh < /dev/null
+          grep -c '^migrate project-to-company' "$RUNNER_TEMP/company-calls.log"
+          grep -q '^migrate project-to-company --source user@host$' "$RUNNER_TEMP/company-calls.log"
+
   build:
     name: Build ${{ matrix.target }}
     needs: check
@@ -84,7 +118,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # oaos-portal is a Linux (Project server) service; other targets build the CLI only.
+          # oaos-portal (Project server) and oaos-company (Company server, BUSL-1.1) are Linux only;
+          # other targets build the CLI only.
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, musl: true, packages: --workspace }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true, packages: --workspace }
           - { os: macos-latest, target: aarch64-apple-darwin, packages: -p oaos }
@@ -112,6 +147,11 @@ jobs:
           if [[ -f $portal ]]; then
             "$portal" --unknown 2>/dev/null && { echo 'oaos-portal accepted an unknown argument'; exit 1; }
             cp "$portal" "dist/oaos-portal-${{ matrix.target }}"
+          fi
+          company=target/${{ matrix.target }}/release/oaos-company
+          if [[ -f $company ]]; then
+            "$company" version --json
+            cp "$company" "dist/oaos-company-${{ matrix.target }}"
           fi
           cd dist
           if command -v sha256sum >/dev/null; then sha256sum oaos-* > SHA256SUMS-${{ matrix.target }}

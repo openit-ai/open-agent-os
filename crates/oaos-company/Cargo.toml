@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BUSL-1.1
+# Company edition: see LICENSE-COMPANY at the repository root.
+# ADR 0003 §4: Company crates are BUSL-1.1 (only this crate overrides the workspace
+# Apache-2.0 default); the Apache-2.0 crates never depend on this one.
+[package]
+name = "oaos-company"
+description = "OAOS Company edition tool: Vault (AES-256-GCM envelopes, key rotation, backup check) and Project-to-Company migration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "BUSL-1.1"
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "oaos-company"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# RustCrypto AEAD (Apache-2.0 OR MIT): the same AES-256-GCM as Python cryptography's AESGCM.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+base64 = "0.23"
+getrandom = "0.4"
+serde_json = "1"
+# Constant-time key comparison (hmac.compare_digest in vault.py).
+subtle = "2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }

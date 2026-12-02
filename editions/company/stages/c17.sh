@@ -152,7 +152,7 @@ company_c17_restore_drill() {
     if ((rc == 0)) && key_backup=$(company_c17_key_backup) &&
        (umask 077; cp -- "$key_backup" "$key_dir/company.env") && chmod 700 "$key_dir" &&
        chmod 600 "$key_dir/company.env" &&
-       key_check=$(python3 "$repo_root/editions/company/app/vault.py" check-backup \
+       key_check=$(company_vault check-backup \
          "$HOME/.config/oaos-company/.env" "$key_dir/company.env" "$scratch" 2>/dev/null) &&
        [[ $key_check =~ credentials\ opened:\ ([0-9]+)$ ]]; then
       opened=${BASH_REMATCH[1]}
