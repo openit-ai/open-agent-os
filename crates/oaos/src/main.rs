@@ -77,6 +77,67 @@ fn main() -> ExitCode {
             }
         }
         Ok(Command::Platform(cmd)) => platform(cmd),
+        Ok(Command::ProbeTelegram { api_base, timeout }) => {
+            let test_mode = std::env::var("OAOS_TEST_MODE").is_ok_and(|v| v == "1");
+            match read_secret() {
+                Some(token) => {
+                    let out = oaos::probe::telegram(
+                        &token,
+                        &api_base,
+                        test_mode,
+                        std::time::Duration::from_secs(timeout),
+                    );
+                    let _ = emit(&out.phrase());
+                    out.exit_code()
+                }
+                None => fail("the token must arrive on stdin (one line)"),
+            }
+        }
+        Ok(Command::ProbeMail {
+            kind,
+            login,
+            host,
+            port,
+            plain,
+            timeout,
+        }) => {
+            let test_mode = std::env::var("OAOS_TEST_MODE").is_ok_and(|v| v == "1");
+            if plain && !test_mode {
+                fail("--plain is only for OAOS_TEST_MODE=1 smoke-test servers")
+            } else {
+                match read_secret() {
+                    Some(password) => {
+                        let t = std::time::Duration::from_secs(timeout);
+                        let out = if kind == "imap" {
+                            oaos::probe::imap(
+                                &login,
+                                &password,
+                                &host,
+                                port.unwrap_or(993),
+                                plain,
+                                t,
+                            )
+                        } else {
+                            oaos::probe::smtp(
+                                &login,
+                                &password,
+                                &host,
+                                port.unwrap_or(587),
+                                plain,
+                                t,
+                            )
+                        };
+                        let phrase = match out {
+                            oaos::probe::Outcome::Network => "connection failed".to_owned(),
+                            ref other => other.phrase(),
+                        };
+                        let _ = emit(&phrase);
+                        out.exit_code()
+                    }
+                    None => fail("the password must arrive on stdin (one line)"),
+                }
+            }
+        }
         Ok(Command::VerifyReport { json }) => {
             let mut text = String::new();
             match std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
@@ -152,6 +213,15 @@ fn platform(cmd: oaos::PlatformCmd) -> i32 {
             }
         }
     }
+}
+
+/// One secret line from stdin (a trailing newline is removed); empty or multi-line is refused.
+fn read_secret() -> Option<String> {
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).ok()?;
+    let value = text.strip_suffix('\n').unwrap_or(&text);
+    let value = value.strip_suffix('\r').unwrap_or(value);
+    (!value.is_empty() && !value.contains(['\n', '\r'])).then(|| value.to_owned())
 }
 
 fn emit(text: &str) -> i32 {

@@ -108,6 +108,11 @@ oaos_bin_path() {
 
 oaos_bin_supports() {
   local bin=$1; shift
+  # Reuse the help text oaos_bin_for already read for this binary (no extra process).
+  if [[ -n ${OAOS_BIN_HELP:-} && $bin == "${OAOS_BIN_RESOLVED:-}" ]]; then
+    grep -Fq "oaos $*" <<< "$OAOS_BIN_HELP"
+    return
+  fi
   "$bin" help 2>/dev/null | grep -Fq "oaos $*"
 }
 

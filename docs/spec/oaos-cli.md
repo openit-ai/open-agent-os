@@ -212,3 +212,10 @@
 - **C-86 해소**: 판정 엔진(`record`·`manual_or_confirmed`·집계·출력·종료 코드)을 `bootstrap/lib/verify-report.sh` 한 벌로 모았다. 두 verifier는 이 파일을 불러 쓰고 마지막에 `verify_report "$json"`만 부른다. 바이너리가 없으면 같은 파일의 Shell 구현을 쓴다(Project도 Python이 없으면 표로 대체 — 이전에는 Python을 전제로 했다). 근거 문구의 탭·줄바꿈은 공백으로 바꾼다.
 - **결함 6 수정(Company 종료 코드 통일)**: MANUAL을 3으로 내던 6곳을 2로 바꿨다. 게이트 차단만 3이다. 스모크 기대값 3곳(C02·C10·C11)·증거 시험·`company-verify.sh` 사용법·Company README·스킬 `oaos-bootstrap` Phase 4(3 BLOCKED 추가)를 함께 고쳤다.
 - 시험: `verify-report-diff.sh`(무작위 보고서 120건에서 표·JSON 바이트 일치·종료 코드 일치, 근거 마스킹, 깨진 행 3, 탭·줄바꿈 평탄화). Personal·Project 스모크 6종(두 경로), Company 스모크 14종(DB 11종은 `pg_virtualenv`) 통과.
+
+## 17. R2 6단계 진행 (2026-12-02)
+
+- `oaos probe telegram [--api-base URL] [--timeout S] < 토큰` — `getMe` 결과 `valid`·`HTTP <코드>`·`rejected`·`network error`(종료 0·1·3). `oaos probe mail imap|smtp --login 주소 --host 호스트 [--port N] [--timeout S] < 비밀번호` — IMAP 993 TLS(직접 LOGIN, 따옴표·역슬래시 이스케이프, 줄바꿈 든 값 거부)·SMTP 587 STARTTLS(lettre, `test_connection`이 인증까지 함). 결과 `login succeeded`·`login rejected`·`connection failed`. 비밀값은 표준입력으로만 받는다. 평문 연결(`--plain`, `http://`)은 `OAOS_TEST_MODE=1`일 때만 허용한다(C-70·C-73).
+- 연결: `oaos_mail_login`이 검증된 바이너리를 먼저 쓴다(메일 확인의 Python 의존 제거). Telegram은 Shell `curl` 경로를 유지한다 — 스모크가 `curl`을 모의하므로 바이너리 경로에서 실제 Telegram 서버로 나가지 않게 하려는 것이다. `oaos probe telegram`은 7단계 이후 Rust 설치 진입점이 쓴다.
+- `oaos_bin_supports`가 이미 읽은 `help` 결과를 재사용한다(메일 스모크 한 번에 `help` 158회 → 처음 1회).
+- 시험: Rust 단위 시험(로컬 가짜 HTTP·IMAP 서버로 성공·거부·네트워크 실패·평문 거부). 메일 스모크를 바이너리 경로에서 돌려 `probe mail` 호출(IMAP 9·SMTP 7회)과 결과를 확인했다.

@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 
 pub mod platform;
+pub mod probe;
 pub mod secrets;
 pub mod state;
 pub mod verify;
@@ -56,6 +57,20 @@ pub enum Command {
     Redact,
     /// Read-only platform decisions (`oaos platform ...`).
     Platform(PlatformCmd),
+    /// Telegram getMe with the token on stdin.
+    ProbeTelegram {
+        api_base: String,
+        timeout: u64,
+    },
+    /// IMAP/SMTP login with the password on stdin.
+    ProbeMail {
+        kind: String,
+        login: String,
+        host: String,
+        port: Option<u16>,
+        plain: bool,
+        timeout: u64,
+    },
     /// Verify report: rows on stdin → table or JSON, exit 0/1/2 (3 on malformed rows).
     VerifyReport {
         json: bool,
@@ -122,6 +137,7 @@ where
         }
         Some("scan-secrets") => parse_scan(iter),
         Some("platform") => parse_platform(iter),
+        Some("probe") => parse_probe(iter),
         Some("verify") => match (iter.next(), iter.next(), iter.next()) {
             (Some("report"), None, None) => Ok(Command::VerifyReport { json: false }),
             (Some("report"), Some("--json"), None) => Ok(Command::VerifyReport { json: true }),
@@ -164,6 +180,56 @@ fn parse_env<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, Usa
         _ => Err(UsageError(
             "usage: oaos env get KEY [--file PATH] | oaos env dump --json [--file PATH]".into(),
         )),
+    }
+}
+
+fn parse_probe<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
+    let usage = || {
+        UsageError(
+            "usage: oaos probe telegram [--api-base URL] [--timeout S] < token | \
+             oaos probe mail imap|smtp --login ADDRESS --host HOST [--port N] [--plain] [--timeout S] < password"
+                .into(),
+        )
+    };
+    let sub = iter.next().ok_or_else(usage)?;
+    let kind = if sub == "mail" {
+        iter.next().ok_or_else(usage)?.to_owned()
+    } else {
+        String::new()
+    };
+    let (mut api_base, mut timeout, mut login, mut host, mut port, mut plain) = (
+        "https://api.telegram.org".to_owned(),
+        15_u64,
+        None,
+        None,
+        None,
+        false,
+    );
+    while let Some(arg) = iter.next() {
+        let mut value = || iter.next().map(str::to_owned).ok_or_else(usage);
+        match arg {
+            "--api-base" => api_base = value()?,
+            "--timeout" => timeout = value()?.parse().map_err(|_| usage())?,
+            "--login" => login = Some(value()?),
+            "--host" => host = Some(value()?),
+            "--port" => port = Some(value()?.parse().map_err(|_| usage())?),
+            "--plain" => plain = true,
+            _ => return Err(usage()),
+        }
+    }
+    match sub {
+        "telegram" if login.is_none() && host.is_none() && port.is_none() && !plain => {
+            Ok(Command::ProbeTelegram { api_base, timeout })
+        }
+        "mail" if (kind == "imap" || kind == "smtp") => Ok(Command::ProbeMail {
+            kind,
+            login: login.ok_or_else(usage)?,
+            host: host.ok_or_else(usage)?,
+            port,
+            plain,
+            timeout,
+        }),
+        _ => Err(usage()),
     }
 }
 
@@ -364,6 +430,13 @@ pub fn help_text() -> String {
                                    writable); 1 otherwise (reason on stderr); 3 on Windows (ACLs: Shell)\n  \
          {NAME} platform loopback-only ADDR...\n  \
                                    0 when every listener address is loopback, 1 otherwise\n  \
+         {NAME} probe telegram [--api-base URL] [--timeout S] < TOKEN\n  \
+                                   Telegram getMe with the token on stdin; prints valid, HTTP <code>,\n  \
+                                   rejected or network error; exit 0 valid, 1 rejected, 3 network\n  \
+         {NAME} probe mail imap|smtp --login ADDRESS --host HOST [--port N] [--timeout S] < PASSWORD\n  \
+                                   IMAP 993 TLS / SMTP 587 STARTTLS login, password on stdin; prints\n  \
+                                   login succeeded, login rejected or connection failed (exit 0/1/3).\n  \
+                                   --plain only with OAOS_TEST_MODE=1 (smoke-test servers)\n  \
          {NAME} verify report [--json]\n  \
                                    Read check<TAB>status<TAB>evidence rows on stdin; print the table\n  \
                                    (or JSON); exit 0 all PASS/SKIP, 2 MANUAL pending, 1 any FAIL,\n  \
