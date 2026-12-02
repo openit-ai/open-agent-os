@@ -81,3 +81,18 @@ printf '#!/usr/bin/env bash\n' > "$temp_root/mine"; chmod 700 "$temp_root/mine"
 [[ $(OAOS_BIN="$temp_root/mine" oaos_bin_path oaos) == "$temp_root/mine" ]] || fail 'OAOS_BIN override'
 code=0; OAOS_BIN="$temp_root/absent" oaos_bin_path oaos >/dev/null 2>&1 || code=$?; [[ $code == 3 ]] || fail "missing OAOS_BIN exit $code"
 printf 'PASS: no lock, unpinned asset, unknown tool, offline, download error → 4 (Shell fallback); OAOS_BIN override\n'
+
+# 8. oaos-company (Company edition, BUSL-1.1): Linux musl asset only, OAOS_COMPANY_BIN override,
+# and oaos_company_bin_for uses the binary only for commands its help lists.
+if [[ $target == *-linux-musl ]]; then
+  [[ $(oaos_bin_asset oaos-company) == "oaos-company-$target" ]] || fail 'oaos-company asset name'
+else
+  code=0; oaos_bin_asset oaos-company >/dev/null 2>&1 || code=$?; [[ $code == 4 ]] || fail "oaos-company on $target exit $code"
+fi
+code=0; OAOS_BIN_LOCK="$lock" oaos_bin_path oaos-company >/dev/null 2>&1 || code=$?; [[ $code == 4 ]] || fail "unpinned oaos-company exit $code"
+printf '#!/usr/bin/env bash\n[[ ${1:-} == help ]] && printf "  oaos-company vault check-key ENV_FILE\\n"\n' > "$temp_root/company"; chmod 700 "$temp_root/company"
+[[ $(OAOS_COMPANY_BIN="$temp_root/company" oaos_bin_path oaos-company) == "$temp_root/company" ]] || fail 'OAOS_COMPANY_BIN override'
+code=0; OAOS_COMPANY_BIN="$temp_root/absent" oaos_bin_path oaos-company >/dev/null 2>&1 || code=$?; [[ $code == 3 ]] || fail "missing OAOS_COMPANY_BIN exit $code"
+[[ $(OAOS_COMPANY_BIN="$temp_root/company" oaos_company_bin_for vault check-key) == "$temp_root/company" ]] || fail 'oaos_company_bin_for listed command'
+code=0; ( OAOS_COMPANY_BIN="$temp_root/company" oaos_company_bin_for vault rotate ) >/dev/null 2>&1 || code=$?; [[ $code == 4 ]] || fail "unlisted command exit $code"
+printf 'PASS: oaos-company asset (Linux only), OAOS_COMPANY_BIN override, oaos_company_bin_for checks the help\n'

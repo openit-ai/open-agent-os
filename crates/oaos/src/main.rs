@@ -78,6 +78,8 @@ fn main() -> ExitCode {
         }
         Ok(Command::Platform(cmd)) => platform(cmd),
         Ok(Command::InstallPersonal(args)) => oaos::install::run(&args),
+        Ok(Command::InstallProject(args)) => oaos::install::run_project(&args),
+        Ok(Command::MigratePersonalToProject(args)) => oaos::install::personal_to_project(&args),
         Ok(Command::ProbeTelegram { api_base, timeout }) => {
             let test_mode = std::env::var("OAOS_TEST_MODE").is_ok_and(|v| v == "1");
             match read_secret() {

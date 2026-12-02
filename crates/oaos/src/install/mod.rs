@@ -1,11 +1,16 @@
-//! `oaos install personal` — the Personal installer (`editions/personal/install.sh`) in Rust
-//! (docs/spec/oaos-cli.md §18). Same options, stages, state file, logs, exit codes
-//! (0 PASS, 1 FAIL, 2 MANUAL, 3 BLOCKED; final = most severe in the order 1 > 3 > 2 > 0)
-//! and external commands as the Shell implementation, which delegates here when a verified
-//! binary supports this command.
+//! `oaos install personal` and `oaos install project` — the Personal installer
+//! (`editions/personal/install.sh`, docs/spec/oaos-cli.md §18) and the Project installer
+//! (`editions/project/install.sh`, §19) in Rust. Same options, stages, state file, logs, exit
+//! codes (0 PASS, 1 FAIL, 2 MANUAL, 3 BLOCKED; final = most severe in the order 1 > 3 > 2 > 0)
+//! and external commands as the Shell implementations, which delegate here when a verified
+//! binary supports the command.
 
 mod ctx;
 mod lane;
+mod migrate;
+mod project;
+mod project_stack;
+mod project_text;
 mod stages;
 mod text;
 
@@ -13,7 +18,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use ctx::{Ctx, Lane, STAGES};
+use ctx::{Ctx, Lane, PROJECT_STAGES, STAGES};
+
+pub use migrate::personal_to_project;
 
 static STAGE_LIST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z]+(,[a-z]+)*$").expect("built-in pattern is valid"));
@@ -21,10 +28,42 @@ static TIMEZONE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$").expect("built-in pattern is valid")
 });
 
+/// What differs between the edition installers; everything else is the shared loop below.
+struct Edition {
+    name: &'static str,
+    stages: &'static [&'static str],
+    usage: &'static str,
+    started: &'static str,
+    run_stage: fn(&Ctx, &stages::Opts, &str) -> i32,
+    /// The state detail of a stage that returned 4 (Personal's optional mail); None: failed.
+    skip_detail: Option<&'static str>,
+}
+
+const PERSONAL: Edition = Edition {
+    name: "personal",
+    stages: &STAGES,
+    usage: text::USAGE,
+    started: "Personal installation started.",
+    run_stage: stages::run,
+    skip_detail: Some(
+        "not_selected: optional G5 mail; store OAOS_PERSONAL_MAIL_ADDRESS to select it",
+    ),
+};
+
+const PROJECT: Edition = Edition {
+    name: "project",
+    stages: &PROJECT_STAGES,
+    usage: project_text::USAGE,
+    started: "Project installation started.",
+    run_stage: project::run,
+    skip_detail: None,
+};
+
 /// The repository the installer runs from: `$OAOS_REPO_ROOT` (set by `install.sh` when it
 /// delegates), else the current directory or one of its parents.
-fn repo_root() -> Option<String> {
-    let is_repo = |dir: &std::path::Path| dir.join("editions/personal/install.sh").is_file();
+fn repo_root(edition: &str) -> Option<String> {
+    let entry = format!("editions/{edition}/install.sh");
+    let is_repo = |dir: &std::path::Path| dir.join(&entry).is_file();
     if let Some(root) = std::env::var("OAOS_REPO_ROOT")
         .ok()
         .filter(|v| !v.is_empty())
@@ -47,22 +86,34 @@ fn severity(code: i32) -> u8 {
     }
 }
 
-fn usage_error() -> i32 {
-    eprint!("{}", text::USAGE);
-    1
-}
-
 fn show_table(ctx: &Ctx) {
     let mut out = format!("{:<12} {:<10}\n", "STAGE", "STATUS");
-    for stage in STAGES {
+    for stage in ctx.stages {
         out.push_str(&format!("{stage:<12} {:<10}\n", ctx.stage_status(stage)));
     }
     print!("{out}");
 }
 
-/// Runs the installer with the arguments after `oaos install personal`; returns the exit code.
+/// Runs the Personal installer with the arguments after `oaos install personal`.
 pub fn run(args: &[String]) -> i32 {
-    let ctx = Ctx::new(repo_root().unwrap_or_default());
+    run_edition(&PERSONAL, args)
+}
+
+/// Runs the Project installer with the arguments after `oaos install project`.
+pub fn run_project(args: &[String]) -> i32 {
+    run_edition(&PROJECT, args)
+}
+
+fn run_edition(edition: &Edition, args: &[String]) -> i32 {
+    let ctx = Ctx::for_edition(
+        repo_root(edition.name).unwrap_or_default(),
+        edition.name,
+        edition.stages,
+    );
+    let usage_error = || {
+        eprint!("{}", edition.usage);
+        1
+    };
     let mut selected: Vec<String> = Vec::new();
     let (mut yes, mut skip_verify, mut show_status, mut recheck) = (false, false, false, false);
     let mut timezone = String::new();
@@ -83,7 +134,7 @@ pub fn run(args: &[String]) -> i32 {
                     ctx.die("Invalid --stage value; use comma-separated stage names.");
                 }
                 for stage in value.split(',') {
-                    if !STAGES.contains(&stage) {
+                    if !edition.stages.contains(&stage) {
                         ctx.die(&format!("Unknown stage: {stage}"));
                     }
                     selected.push(stage.to_owned());
@@ -99,7 +150,7 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
             "--help" | "-h" => {
-                print!("{}", text::USAGE);
+                print!("{}", edition.usage);
                 return 0;
             }
             _ => return usage_error(),
@@ -111,13 +162,14 @@ pub fn run(args: &[String]) -> i32 {
     }
     if ctx.repo.is_empty() {
         eprintln!(
-            "BLOCKED: run oaos install personal from the open-agent-os repository (or set OAOS_REPO_ROOT); it needs editions/personal, harness/templates and bootstrap/."
+            "BLOCKED: run oaos install {0} from the open-agent-os repository (or set OAOS_REPO_ROOT); it needs editions/{0}, harness/templates and bootstrap/.",
+            edition.name
         );
         return 3;
     }
     let dry_run = ctx.dry_run.get();
-    ctx.set_var("OAOS_STATE_EDITION", "personal");
-    ctx.set_var("OAOS_STAGES", &STAGES.join(" "));
+    ctx.set_var("OAOS_STATE_EDITION", edition.name);
+    ctx.set_var("OAOS_STAGES", &edition.stages.join(" "));
     if std::env::var_os("OAOS_DRY_RUN").is_some() {
         // The Shell assigns OAOS_DRY_RUN itself; an exported value reaches children as that.
         ctx.set_var("OAOS_DRY_RUN", if dry_run { "1" } else { "0" });
@@ -133,9 +185,17 @@ pub fn run(args: &[String]) -> i32 {
             return 3;
         }
     }
-    ctx.normalize_home();
-    if !ctx.is(Lane::Linux) && !dry_run && lane::python(&ctx).is_err() {
-        return 3;
+    if edition.name == "project" {
+        // Project is an Ubuntu LTS server edition: no macOS or Windows lane.
+        if !ctx.is(Lane::Linux) {
+            eprintln!("BLOCKED: the Project edition runs on an Ubuntu LTS server only.");
+            return 3;
+        }
+    } else {
+        ctx.normalize_home();
+        if !ctx.is(Lane::Linux) && !dry_run && lane::python(&ctx).is_err() {
+            return 3;
+        }
     }
     if show_status {
         if !ctx.state_valid() {
@@ -164,7 +224,7 @@ pub fn run(args: &[String]) -> i32 {
             "Invalid state file preserved at {corrupt}; starting fresh."
         ));
     }
-    ctx.info("Personal installation started.");
+    ctx.info(edition.started);
     lane::check_os(&ctx);
 
     let opts = stages::Opts { yes, timezone };
@@ -174,15 +234,15 @@ pub fn run(args: &[String]) -> i32 {
             result = code;
         }
     };
-    for stage in STAGES {
+    for stage in edition.stages {
         if !selected.is_empty() && !selected.iter().any(|s| s == stage) {
             continue;
         }
-        if stage == "verify" && skip_verify {
+        if *stage == "verify" && skip_verify {
             ctx.info("Skipping verify by request.");
             continue;
         }
-        if stage != "verify" && !recheck && ctx.stage_done(stage) {
+        if *stage != "verify" && !recheck && ctx.stage_done(stage) {
             ctx.info(&format!("Skipping {stage} (done)."));
             continue;
         }
@@ -194,8 +254,8 @@ pub fn run(args: &[String]) -> i32 {
             continue;
         }
         ctx.info(&format!("Running {stage}."));
-        let code = stages::run(&ctx, &opts, stage);
-        if stage == "verify" {
+        let code = (edition.run_stage)(&ctx, &opts, stage);
+        if *stage == "verify" {
             let code = match code {
                 0 => {
                     ctx.stage_mark("verify", "verified", "All automated checks PASS");
@@ -225,20 +285,16 @@ pub fn run(args: &[String]) -> i32 {
             note(code);
             continue;
         }
-        match code {
-            0 => {
+        match (code, edition.skip_detail) {
+            (0, _) => {
                 ctx.stage_mark(stage, "done", "Completed");
                 ctx.info(&format!("{stage} done."));
             }
-            4 => {
-                ctx.stage_mark(
-                    stage,
-                    "SKIP",
-                    "not_selected: optional G5 mail; store OAOS_PERSONAL_MAIL_ADDRESS to select it",
-                );
+            (4, Some(detail)) => {
+                ctx.stage_mark(stage, "SKIP", detail);
                 ctx.info(&format!("{stage} SKIP (not selected)."));
             }
-            3 => {
+            (3, _) => {
                 ctx.stage_mark(
                     stage,
                     "blocked",
