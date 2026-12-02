@@ -48,3 +48,6 @@ deploy/nginx/certs/*.key
 
 # Rust
 /target/
+
+# Files a mocked Windows lane can leave when a host binary sees C:\ paths (never commit them).
+/C:*

@@ -5,14 +5,41 @@ oaos_home() { printf '%s' "${HOME:?HOME is required}"; }
 oaos_state_file() { printf '%s' "${OAOS_STATE_FILE:-$(oaos_home)/.oaos-install/state.json}"; }
 oaos_log_file() { printf '%s/.oaos/logs/%s-%s.log' "$(oaos_home)" "${OAOS_LOG_NAME:-install}" "$(date +%Y%m%d)"; }
 
+# Secret-like value patterns live in one place: `oaos redact` / `oaos scan-secrets`
+# (crates/oaos/src/secrets.rs). The sed fallback below is used only without a verified binary
+# (or before oaos-bin.sh is loaded) and is compared with the binary by bootstrap/tests/secrets-diff.sh.
 redact() {
-  # Keep these patterns in sync with personal-verify.sh secret scanning.
+  local bin
+  # Only a binary already resolved in this shell is used here: resolving per log line would
+  # hash the binary every time.
+  if [[ -n ${OAOS_BIN_RESOLVED:-} ]] && declare -F oaos_bin_for >/dev/null 2>&1 &&
+     bin=$(oaos_bin_for redact); then
+    "$bin" redact
+    return
+  fi
+  redact_shell
+}
+redact_shell() {
   sed -E \
     -e 's/(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]+/[REDACTED]/g' \
     -e 's/[0-9]{8,10}:[A-Za-z0-9_-]{35,}/[REDACTED]/g' \
     -e 's/Bearer[[:space:]]+[A-Za-z0-9._~+\/=\-]+/Bearer [REDACTED]/Ig' \
     -e "s/((api[_-]?key|token|secret|password)[\"']?[[:space:]]*[:=][[:space:]]*[\"'])[^\"']*([\"'])/\\1[REDACTED]\\3/Ig" \
     -e "s/((api[_-]?key|token|secret|password)[\"']?[[:space:]]*[:=][[:space:]]*)[^[:space:]\"']+/\\1[REDACTED]/Ig"
+}
+
+# oaos_secret_scan [--ignore-comments] [--exclude DIR]... PATH...: number of secret-like values
+# (never the values). Prints the count; returns 0 when it could run, 3 when it could not.
+oaos_secret_scan() {
+  local bin
+  if declare -F oaos_bin_for >/dev/null 2>&1 && bin=$(oaos_bin_for scan-secrets); then
+    local out code=0
+    out=$("$bin" scan-secrets "$@" 2>/dev/null) || code=$?
+    ((code == 0 || code == 1)) || return 3
+    printf '%s\n' "$out"
+    return 0
+  fi
+  return 4
 }
 
 log_line() {

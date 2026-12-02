@@ -734,6 +734,8 @@ severity() { case $1 in 1) printf 3 ;; 3) printf 2 ;; 2) printf 1 ;; *) printf 0
 result_code=0
 note_result() { if (($(severity "$1") > $(severity "$result_code"))); then result_code=$1; fi; }
 
+# Resolve the verified oaos binary once, so per-line log masking can use it.
+[[ ${OAOS_DRY_RUN:-0} == 1 ]] || oaos_bin_for redact >/dev/null 2>&1 || true
 for stage in "${stages[@]}"; do
   selected_stage "$stage" || continue
   if [[ $stage == verify ]] && ((skip_verify)); then info 'Skipping verify by request.'; continue; fi

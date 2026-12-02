@@ -7,6 +7,8 @@ trap 'rm -rf -- "$temp_root"' EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
 # Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
 export OAOS_BIN_OFFLINE=1
+# SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
+if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA
 # Forks run the same smoke; the owner check itself is exercised explicitly below.
 export OAOS_ALLOW_FORK=1

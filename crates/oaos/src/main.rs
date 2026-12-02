@@ -1,7 +1,10 @@
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use oaos::{Command, EXIT_FAIL, EXIT_PASS, env_file, help_text, json_object, parse, version_text};
+use oaos::{
+    Command, EXIT_BLOCKED, EXIT_FAIL, EXIT_PASS, env_file, help_text, json_object, parse,
+    version_text,
+};
 
 fn main() -> ExitCode {
     let code = match parse(std::env::args().skip(1)) {
@@ -46,6 +49,31 @@ fn main() -> ExitCode {
             match result.and_then(|new| oaos::state::write(&file, &new)) {
                 Ok(()) => EXIT_PASS,
                 Err(message) => fail(&message),
+            }
+        }
+        Ok(Command::Redact) => {
+            let mut text = String::new();
+            match std::io::Read::read_to_string(&mut std::io::stdin(), &mut text) {
+                Ok(_) => emit(&oaos::secrets::redact(&text)),
+                Err(_) => fail("stdin is not readable UTF-8 text"),
+            }
+        }
+        Ok(Command::ScanSecrets { paths, opts, list }) => {
+            let report = oaos::secrets::scan(&paths, &opts);
+            let mut out = format!("{}\n", report.matches);
+            if list {
+                for location in &report.locations {
+                    out.push_str(location);
+                    out.push('\n');
+                }
+            }
+            for path in &report.unreadable {
+                eprintln!("oaos: cannot read {path}");
+            }
+            match emit(&out) {
+                EXIT_PASS if !report.unreadable.is_empty() => EXIT_BLOCKED,
+                EXIT_PASS if report.matches > 0 => EXIT_FAIL,
+                code => code,
             }
         }
         Ok(Command::EnvDump { file }) => emit(&json_object(&oaos_env::read_env(&env_file(

@@ -562,6 +562,7 @@ name = "oaos"
 version = "0.1.0"
 dependencies = [
  "oaos-env",
+ "regex",
  "serde_json",
 ]
 

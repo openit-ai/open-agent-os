@@ -15,6 +15,8 @@ trap cleanup EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
 # Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
 export OAOS_BIN_OFFLINE=1
+# SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
+if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA XDG_CONFIG_HOME
 export OAOS_ALLOW_FORK=1
 install="$repo_root/editions/personal/install.sh"
@@ -213,6 +215,7 @@ printf 'PASS: an owner Himalaya config is preserved; MANUAL resolves with --conf
 grep -RFq "$password" "$home/.oaos" "$home/.oaos-install" "$temp_root"/*.out "$temp_root"/*.err "$temp_root"/*.json && fail 'app password leaked into logs, state or output'
 (
   export OAOS_TEST_MODE=1 OAOS_TEST_PLATFORM=windows-gitbash
+  unset OAOS_BIN  # the host binary cannot use the mocked Windows paths
   # shellcheck source=bootstrap/lib/common.sh
   . "$repo_root/bootstrap/lib/common.sh"
   # shellcheck source=bootstrap/lib/platform.sh

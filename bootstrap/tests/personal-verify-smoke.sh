@@ -269,6 +269,7 @@ chmod 700 "$temp_root/native-bin/"*
   export PATH="$temp_root/native-bin:$PATH" HERMES_HOME="$HOME/.hermes"
   # shellcheck disable=SC2030
   export OAOS_TEST_MODE=1 OAOS_TEST_PLATFORM=windows-gitbash
+  unset OAOS_BIN  # the host binary cannot use the mocked Windows paths
   export REAL_PYTHON="$real_python" MOCK_PYTHON_ARGV="$temp_root/python.args"
   export REAL_GIT="$real_git" MOCK_GIT_ARGV="$temp_root/git.args"
   export MOCK_HERMES_INSTALLED="$temp_root/hermes-installed"
@@ -295,6 +296,7 @@ PY
   # shellcheck source=bootstrap/lib/platform.sh
   . "$repo_root/bootstrap/lib/platform.sh"
   OAOS_PLATFORM=windows-gitbash
+  unset OAOS_BIN  # the host binary cannot use the mocked Windows paths
   export OAOS_PLATFORM
   have_cmd() { [[ $1 != jq ]] && command -v "$1" >/dev/null 2>&1; }
   platform_secret_protect() { :; }
