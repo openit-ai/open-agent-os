@@ -8,6 +8,7 @@
 
 use std::fmt::Write as _;
 
+pub mod secrets;
 pub mod state;
 
 pub const NAME: &str = env!("CARGO_PKG_NAME");
@@ -49,7 +50,18 @@ pub enum Command {
     EnvDump {
         file: Option<String>,
     },
+    /// Copy standard input to standard output with secret-like values masked.
+    Redact,
+    /// Count secret-like values in files, directories or `-` (stdin); never print them.
+    ScanSecrets {
+        paths: Vec<String>,
+        opts: secrets::ScanOpts,
+        list: bool,
+    },
 }
+
+/// Exit code when the check could not run (unreadable input): BLOCKED.
+pub const EXIT_BLOCKED: i32 = 3;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct UsageError(pub String);
@@ -85,6 +97,11 @@ where
         }
         Some("env") => parse_env(iter),
         Some("state") => parse_state(iter),
+        Some("redact") => {
+            reject_extra(iter)?;
+            Ok(Command::Redact)
+        }
+        Some("scan-secrets") => parse_scan(iter),
         Some(other) => Err(UsageError(format!("unknown command: {other}"))),
     }
 }
@@ -121,6 +138,36 @@ fn parse_env<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, Usa
             "usage: oaos env get KEY [--file PATH] | oaos env dump --json [--file PATH]".into(),
         )),
     }
+}
+
+fn parse_scan<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Command, UsageError> {
+    let mut opts = secrets::ScanOpts::default();
+    let mut paths = Vec::new();
+    let mut list = false;
+    while let Some(arg) = iter.next() {
+        match arg {
+            "--ignore-comments" => opts.ignore_comments = true,
+            "--list" => list = true,
+            "--exclude" => opts.exclude.push(
+                iter.next()
+                    .ok_or_else(|| UsageError("--exclude needs a directory name".into()))?
+                    .to_owned(),
+            ),
+            other if other.starts_with("--") => {
+                return Err(UsageError(format!(
+                    "unknown option for scan-secrets: {other}"
+                )));
+            }
+            other => paths.push(other.to_owned()),
+        }
+    }
+    if paths.is_empty() {
+        return Err(UsageError(
+            "usage: oaos scan-secrets [--ignore-comments] [--exclude DIR]... [--list] PATH|-..."
+                .into(),
+        ));
+    }
+    Ok(Command::ScanSecrets { paths, opts, list })
 }
 
 /// Options shared by the `state` commands; `None` means "use the environment default".
@@ -251,12 +298,18 @@ pub fn help_text() -> String {
          {NAME} state validate     0 when the state file is absent or valid JSON, 1 otherwise\n  \
                                    state options: --file F (default $OAOS_STATE_FILE), --edition E,\n  \
                                    --stages \"A B\" (defaults $OAOS_STATE_EDITION, $OAOS_STAGES)\n  \
+         {NAME} redact             Copy stdin to stdout with secret-like values masked (read-only)\n  \
+         {NAME} scan-secrets PATH|-...\n  \
+                                   Print the number of secret-like values (never the values);\n  \
+                                   exit 0 none, 1 found, 3 unreadable input. --ignore-comments skips\n  \
+                                   lines starting with #, --exclude DIR skips a directory name,\n  \
+                                   --list also prints path:line of each match\n  \
          {NAME} help               Print this help (read-only)\n\
          \n\
          No command changes files or services yet. State-changing commands added\n\
          later must support --dry-run and --json.\n\
          \n\
-         Exit codes: 0 PASS, 2 MANUAL, 1 FAIL.\n"
+         Exit codes: 0 PASS, 1 FAIL, 2 MANUAL, 3 BLOCKED.\n"
     )
 }
 

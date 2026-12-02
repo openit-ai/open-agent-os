@@ -74,6 +74,7 @@ config_value() { hermes config get --raw "$1" 2>/dev/null || true; }
 mode_owner() { run_root stat -c '%a %U' "$1" 2>/dev/null || true; }
 have_hermes=0
 oaos_hermes_path
+[[ ${OAOS_DRY_RUN:-0} == 1 ]] || oaos_bin_for redact >/dev/null 2>&1 || true
 have_cmd hermes && have_hermes=1
 stack="$home/oaos/stack"
 stack_get() {
@@ -160,15 +161,20 @@ else record 'Wiki repository' FAIL 'Wiki git repository or seed commit absent'; 
 config_files=("$hermes_home/SOUL.md" "$hermes_home/memories/USER.md" "$hermes_home/memories/MEMORY.md")
 missing=0
 for file in "${config_files[@]}"; do [[ -f $file ]] || missing=1; done
+config_native=()
+for file in "${config_files[@]}"; do config_native+=("$(oaos_native_path "$file")"); done
 if ((missing)); then record 'Harness files' FAIL 'SOUL, USER, or MEMORY file absent'
-elif grep -Eq '(sk-|ghp_)[A-Za-z0-9_-]+|[0-9]{8,10}:[A-Za-z0-9_-]{35,}' "${config_files[@]}"; then
+elif harness_hits=$(oaos_secret_scan "${config_native[@]}" || cat "${config_files[@]}" | { grep -Ec '(sk-|ghp_)[A-Za-z0-9_-]+|[0-9]{8,10}:[A-Za-z0-9_-]{35,}' || true; }) &&
+     [[ $harness_hits != 0 ]]; then
   record 'Harness files' FAIL 'Secret-like value found in a harness file (content hidden)'
 else record 'Harness files' PASS 'SOUL, USER, MEMORY exist; no token-like values found'; fi
 
-# Keep these patterns in sync with common.sh redact; never print matches.
+# Never print matches.
 if [[ ! -e $home/.oaos && ! -e $home/.oaos-install ]]; then
   record 'Secret hygiene' SKIP 'Scan targets absent; nothing to scan'
 else
+  # One pattern list: oaos scan-secrets (crates/oaos/src/secrets.rs); Python only without the binary.
+  if ! hits=$(oaos_secret_scan --exclude backups --exclude cache "$(oaos_native_path "$home/.oaos")" "$(oaos_native_path "$home/.oaos-install")"); then
   hits=$(python3 - "$home/.oaos" "$home/.oaos-install" <<'PY'
 import pathlib, re, sys
 pattern = re.compile(
@@ -194,6 +200,7 @@ for root in map(pathlib.Path, sys.argv[1:]):
 print(total)
 PY
   )
+  fi
   if [[ $hits == 0 ]]; then record 'Secret hygiene' PASS '0 secret-like matches in logs and state (backups excluded)'
   else record 'Secret hygiene' FAIL "$hits secret-like match(es) in logs or state; content hidden"; fi
 fi
@@ -208,7 +215,8 @@ config_yaml="$hermes_home/config.yaml"
 config_live=''
 [[ -f $config_yaml ]] && config_live=$(grep -Ev '^[[:space:]]*#' "$config_yaml" || true)
 if [[ ! -f $config_yaml ]]; then record 'Config secret-free' FAIL 'config.yaml is absent'
-elif grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?[^[:space:]"'"'"'$][^[:space:]"'"'"']{7,}' <<< "$config_live"; then
+elif cfg_hits=$(oaos_secret_scan --ignore-comments "$(oaos_native_path "$config_yaml")" || { if grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?[^[:space:]"'"'"'$][^[:space:]"'"'"']{7,}' <<< "$config_live"; then echo 1; else echo 0; fi; }) &&
+     [[ $cfg_hits != 0 ]]; then
   record 'Config secret-free' FAIL 'Secret-like value found in config.yaml (content hidden); move it to the .env'
 else record 'Config secret-free' PASS 'No secret-like values in config.yaml'; fi
 

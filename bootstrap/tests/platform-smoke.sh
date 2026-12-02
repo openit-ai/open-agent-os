@@ -8,6 +8,8 @@ trap 'rm -rf -- "$temp_root"' EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
 # Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
 export OAOS_BIN_OFFLINE=1
+# SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
+if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA
 export OAOS_ALLOW_FORK=1
 # shellcheck source=bootstrap/lib/common.sh
@@ -168,6 +170,7 @@ printf 'PASS: mocked macOS resources, shasum, secret owner/mode, paths, launchd,
 (
   unset HERMES_HOME OAOS_TEST_PLATFORM OAOS_TEST_MODE
   OAOS_PLATFORM=windows-gitbash
+  unset OAOS_BIN  # the host binary cannot use the mocked Windows paths
   export OAOS_PLATFORM
   MSYSTEM=MINGW64; export MSYSTEM
   LOCALAPPDATA='C:\Users\Test\AppData\Local'; APPDATA='C:\Users\Test\AppData\Roaming'

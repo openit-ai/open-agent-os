@@ -110,3 +110,20 @@ oaos_bin_supports() {
   local bin=$1; shift
   "$bin" help 2>/dev/null | grep -Fq "oaos $*"
 }
+
+# oaos_bin_for WORDS...: path of the verified oaos binary when it supports the command WORDS
+# (for example `redact`, `scan-secrets`), else return 4 (keep the Shell implementation).
+# The binary and its help text are resolved once per shell and remembered, so per-line callers
+# (log masking) do not hash the binary or run `help` again. Exported so that subshells and
+# pipelines started later reuse the result instead of resolving again.
+oaos_bin_for() {
+  if [[ -z ${OAOS_BIN_RESOLVED+x} ]]; then
+    OAOS_BIN_RESOLVED=$(oaos_bin_path oaos 2>/dev/null || true)
+    OAOS_BIN_HELP=''
+    [[ -n $OAOS_BIN_RESOLVED ]] && OAOS_BIN_HELP=$("$OAOS_BIN_RESOLVED" help 2>/dev/null || true)
+    export OAOS_BIN_RESOLVED OAOS_BIN_HELP
+  fi
+  [[ -n $OAOS_BIN_RESOLVED ]] || return 4
+  grep -Fq "oaos $*" <<< "$OAOS_BIN_HELP" || return 4
+  printf '%s\n' "$OAOS_BIN_RESOLVED"
+}

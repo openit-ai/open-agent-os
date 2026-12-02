@@ -56,6 +56,15 @@ jobs:
       # docs/spec/oaos-cli.md C-01..C-07: jq, Python and oaos write and read the state the same way.
       - name: Install state — jq, Python and oaos agree
         run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/state-diff.sh
+      # docs/spec/oaos-cli.md C-11/C-12: one secret-pattern list (oaos redact / scan-secrets).
+      - name: Secret patterns — oaos, sed and Python agree
+        run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/secrets-diff.sh
+      # The same smoke tests on the binary path (the Shell fallback runs in cross-platform.yml).
+      - name: Personal smoke on the oaos binary path
+        run: |
+          for t in platform-smoke install-smoke personal-verify-smoke personal-mail-smoke personal-to-project-migrate-smoke; do
+            SMOKE_OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/$t.sh < /dev/null
+          done
       - name: Smoke with the Python implementation (Rust reads its database)
         run: OAOS_PORTAL_IMPL=python OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
 

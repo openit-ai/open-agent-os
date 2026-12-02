@@ -9,6 +9,8 @@ trap 'rm -rf -- "$temp_root"' EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
 # Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
 export OAOS_BIN_OFFLINE=1
+# SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
+if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
 unset HERMES_HOME
 fail() { printf 'FAIL: %s\n' "$1" >&2; for f in "$temp_root"/*.out "$temp_root"/*.err; do [[ -f $f ]] && { printf -- '--- %s\n' "$f" >&2; cat "$f" >&2; }; done; exit 1; }
 script="$repo_root/bootstrap/migrate/personal-to-project.sh"

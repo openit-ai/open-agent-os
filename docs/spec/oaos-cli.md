@@ -188,3 +188,11 @@
 - `stage_status`·`state_valid`·`stage_mark`는 검증된 바이너리가 있으면 `oaos state`를 쓰고, 없으면 `jq`·Python 판을 쓴다. Windows는 쓰기 뒤 ACL 보호를 다시 적용·확인한다.
 - 시험: `state-diff.sh`(세 판 대조 640건, 거부 44건 일치, 깨진 파일·없는 파일 판정, 판정 도구 없음 = 3). 기존 스모크 9종(Company 2종 포함)을 바이너리 경로와 대체 경로 양쪽으로 통과.
 - **버전 어긋남 방지(B-09)**: 저장소의 Shell은 lock이 고정한 릴리스보다 새 명령을 부를 수 있다(v2.3.0에는 `oaos state`가 없다). `oaos_bin_supports BIN 단어…`가 `oaos help`에 그 명령이 있을 때만 바이너리를 쓰게 하고, 없으면 `jq`·Python 판을 쓴다. 시험: `state-diff.sh`의 "옛 바이너리" 경우.
+
+## 14. R2 3단계 진행 (2026-12-02)
+
+- `oaos redact`(표준입력 → 표준출력)·`oaos scan-secrets [--ignore-comments] [--exclude DIR]... [--list] PATH|-`(개수만 출력, 값은 출력하지 않음, 종료 0 없음·1 발견·3 읽기 불가). 패턴 목록은 `crates/oaos/src/secrets.rs` 한 곳에만 있다(C-11·C-12 통합).
+- 규칙: 마스킹은 넓게(`key=` 뒤 값은 길이와 관계없이), 탐지는 8글자 이상. 공급자 토큰 접두는 단어 경계가 있어야 한다(이전 sed는 `task-list`의 `sk-`도 가렸다). `${NAME}` 참조는 값이 아니므로 그대로 두고, `${NAME:-기본값}`의 기본값만 가린다.
+- 사용처: `common.sh` `redact`(검증된 바이너리가 이 셸에서 이미 확인됐을 때만, 줄마다 다시 확인하지 않음 — `oaos_bin_for`), 두 verifier의 하네스·비밀값 위생·config 검사(`oaos_secret_scan`). 바이너리가 없으면 기존 sed·grep·Python을 쓴다. 위키 pre-commit 훅은 저장소 밖에서 돌므로 자체 패턴을 유지한다.
+- 하네스 검사가 `sk-`·`ghp_`·Telegram만 보던 공백이 사라졌다(통합 목록 전체를 본다). 하네스 템플릿·cookbook·faq에서 오탐 0건 확인.
+- 시험: `secrets-diff.sh`(생성한 400줄에서 Rust·sed 마스킹 일치·잔여 0, 탐지 줄 수가 verifier Python 검사와 일치, 주석·종료 코드·값 미출력). 스모크 6종을 바이너리 경로(`SMOKE_OAOS_BIN`)와 대체 경로 양쪽으로 통과. CI `rust.yml`에 두 단계 추가.
