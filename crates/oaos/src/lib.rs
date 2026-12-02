@@ -8,6 +8,7 @@
 
 use std::fmt::Write as _;
 
+pub mod install;
 pub mod platform;
 pub mod probe;
 pub mod secrets;
@@ -75,6 +76,8 @@ pub enum Command {
     VerifyReport {
         json: bool,
     },
+    /// The Personal installer with its own options (`editions/personal/install.sh`).
+    InstallPersonal(Vec<String>),
     /// Count secret-like values in files, directories or `-` (stdin); never print them.
     ScanSecrets {
         paths: Vec<String>,
@@ -138,6 +141,13 @@ where
         Some("scan-secrets") => parse_scan(iter),
         Some("platform") => parse_platform(iter),
         Some("probe") => parse_probe(iter),
+        Some("install") => match iter.next() {
+            // The installer parses its own options (same messages as install.sh).
+            Some("personal") => Ok(Command::InstallPersonal(iter.map(str::to_owned).collect())),
+            _ => Err(UsageError(
+                "usage: oaos install personal [OPTIONS] (oaos install personal --help)".into(),
+            )),
+        },
         Some("verify") => match (iter.next(), iter.next(), iter.next()) {
             (Some("report"), None, None) => Ok(Command::VerifyReport { json: false }),
             (Some("report"), Some("--json"), None) => Ok(Command::VerifyReport { json: true }),
@@ -441,10 +451,13 @@ pub fn help_text() -> String {
                                    Read check<TAB>status<TAB>evidence rows on stdin; print the table\n  \
                                    (or JSON); exit 0 all PASS/SKIP, 2 MANUAL pending, 1 any FAIL,\n  \
                                    3 malformed rows. Evidence is masked (oaos redact)\n  \
+         {NAME} install personal [--dry-run] [--stage A,B] [--status] [--yes] [--recheck]\n  \
+                                   [--reverify] [--timezone Area/City] [--skip-verify] [--help]\n  \
+                                   The Personal installer (editions/personal/install.sh, which\n  \
+                                   delegates here); CHANGES the system unless --dry-run\n  \
          {NAME} help               Print this help (read-only)\n\
          \n\
-         No command changes files or services yet. State-changing commands added\n\
-         later must support --dry-run and --json.\n\
+         State-changing commands support --dry-run (plan only, no writes).\n\
          \n\
          Exit codes: 0 PASS, 1 FAIL, 2 MANUAL, 3 BLOCKED.\n"
     )
