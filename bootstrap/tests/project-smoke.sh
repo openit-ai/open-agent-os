@@ -516,12 +516,16 @@ mkdir -p "$verify_repo/editions/project" "$verify_repo/bootstrap"
 cp -R "$repo_root/editions/project/." "$verify_repo/editions/project/"
 cp -R "$repo_root/bootstrap/lib" "$verify_repo/bootstrap/lib"
 mkdir -p "$verify_repo/bootstrap/verify"
+# A mocked verifier script is what the Shell installer runs; the Rust installer (`oaos install
+# project`) calls the Rust verifier in-process (docs/spec/oaos-cli.md §20), so this loop pins the
+# Shell installer. The Rust mapping is the unit test `verify_stage_mapping` and the real-verifier
+# runs below and in project-install-diff.sh.
 for case_code in 0 2 1; do
   printf '#!/usr/bin/env bash\nprintf "Summary: mocked\\n"\nexit %s\n' "$case_code" > "$verify_repo/bootstrap/verify/project-verify.sh"
   verify_home="$temp_root/verify-home-$case_code"
   mkdir -p "$verify_home"
   code=0
-  HOME="$verify_home" PATH="$safe:$PATH" bash "$verify_repo/editions/project/install.sh" --stage verify >"$temp_root/verify-$case_code.out" 2>"$temp_root/verify-$case_code.err" || code=$?
+  HOME="$verify_home" PATH="$safe:$PATH" OAOS_INSTALL_SHELL=1 bash "$verify_repo/editions/project/install.sh" --stage verify >"$temp_root/verify-$case_code.out" 2>"$temp_root/verify-$case_code.err" || code=$?
   [[ $code == "$case_code" ]] || fail "verify exit $case_code became installer exit $code"
   case $case_code in 0) want=verified ;; 2) want=applied ;; 1) want=failed ;; esac
   [[ $(state_status "$verify_home" verify) == "$want" ]] || fail "verify exit $case_code was not recorded as $want"

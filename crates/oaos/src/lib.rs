@@ -82,6 +82,10 @@ pub enum Command {
     InstallProject(Vec<String>),
     /// `bootstrap/migrate/personal-to-project.sh` with its own options.
     MigratePersonalToProject(Vec<String>),
+    /// The Personal verifier with its own options (`bootstrap/verify/personal-verify.sh`).
+    VerifyPersonal(Vec<String>),
+    /// The Project verifier with its own options (`bootstrap/verify/project-verify.sh`).
+    VerifyProject(Vec<String>),
     /// Count secret-like values in files, directories or `-` (stdin); never print them.
     ScanSecrets {
         paths: Vec<String>,
@@ -163,11 +167,20 @@ where
                 "usage: oaos migrate personal-to-project [OPTIONS]".into(),
             )),
         },
-        Some("verify") => match (iter.next(), iter.next(), iter.next()) {
-            (Some("report"), None, None) => Ok(Command::VerifyReport { json: false }),
-            (Some("report"), Some("--json"), None) => Ok(Command::VerifyReport { json: true }),
+        Some("verify") => match iter.next() {
+            // The verifiers parse their own options (same messages as the Shell verifiers).
+            Some("personal") => Ok(Command::VerifyPersonal(iter.map(str::to_owned).collect())),
+            Some("project") => Ok(Command::VerifyProject(iter.map(str::to_owned).collect())),
+            Some("report") => match (iter.next(), iter.next()) {
+                (None, None) => Ok(Command::VerifyReport { json: false }),
+                (Some("--json"), None) => Ok(Command::VerifyReport { json: true }),
+                _ => Err(UsageError(
+                    "usage: oaos verify report [--json] < rows".into(),
+                )),
+            },
             _ => Err(UsageError(
-                "usage: oaos verify report [--json] < rows".into(),
+                "usage: oaos verify personal|project [OPTIONS] | oaos verify report [--json] < rows"
+                    .into(),
             )),
         },
         Some(other) => Err(UsageError(format!("unknown command: {other}"))),
@@ -466,6 +479,14 @@ pub fn help_text() -> String {
                                    Read check<TAB>status<TAB>evidence rows on stdin; print the table\n  \
                                    (or JSON); exit 0 all PASS/SKIP, 2 MANUAL pending, 1 any FAIL,\n  \
                                    3 malformed rows. Evidence is masked (oaos redact)\n  \
+         {NAME} verify personal [--json] [--offline] [--confirm item[,item...]] [--help]\n  \
+                                   The Personal verifier (bootstrap/verify/personal-verify.sh, which\n  \
+                                   delegates here): 21 checks; exit 0 PASS/SKIP, 2 MANUAL, 1 FAIL,\n  \
+                                   3 could not run. Read-only except a fresh owner-only Hermes backup\n  \
+         {NAME} verify project [--json] [--offline] [--confirm item[,item...]] [--help]\n  \
+                                   The Project verifier (bootstrap/verify/project-verify.sh, which\n  \
+                                   delegates here; Ubuntu LTS, run from the repository); same exit\n  \
+                                   codes. Runs the daily backup job and a restore dry run\n  \
          {NAME} install personal [--dry-run] [--stage A,B] [--status] [--yes] [--recheck]\n  \
                                    [--reverify] [--timezone Area/City] [--skip-verify] [--help]\n  \
                                    The Personal installer (editions/personal/install.sh, which\n  \
@@ -549,6 +570,35 @@ mod tests {
         assert!(parse(["migrate", "project-to-company"]).is_err());
         assert!(parse(["version", "--yaml"]).is_err());
         assert!(parse(["--help", "extra"]).is_err());
+    }
+
+    #[test]
+    fn verify_forms() {
+        assert_eq!(
+            parse(["verify", "personal", "--json", "--offline"]),
+            Ok(Command::VerifyPersonal(vec![
+                "--json".into(),
+                "--offline".into()
+            ]))
+        );
+        assert_eq!(
+            parse(["verify", "project"]),
+            Ok(Command::VerifyProject(Vec::new()))
+        );
+        assert_eq!(
+            parse(["verify", "report", "--json"]),
+            Ok(Command::VerifyReport { json: true })
+        );
+        assert!(parse(["verify", "report", "--yaml"]).is_err());
+        assert!(parse(["verify", "company"]).is_err());
+        let help = help_text();
+        for words in [
+            "oaos verify personal",
+            "oaos verify project",
+            "oaos verify report",
+        ] {
+            assert!(help.contains(words), "{words}");
+        }
     }
 
     #[test]

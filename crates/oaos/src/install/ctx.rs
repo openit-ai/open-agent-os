@@ -94,6 +94,8 @@ pub struct Run<'a> {
     stdin: Input,
     stdout: Output,
     stderr: Output,
+    /// `> FILE 2>&1`: standard error goes to the same captured pipe as standard output.
+    merge: bool,
     timeout: Option<Duration>,
 }
 
@@ -141,6 +143,12 @@ impl Run<'_> {
     pub fn quiet(self) -> Self {
         self.out_null().err_null()
     }
+    /// `$(CMD 2>&1)`: standard output and standard error captured together, in order.
+    pub fn capture_all(mut self) -> Self {
+        self.stdout = Output::Capture;
+        self.merge = true;
+        self
+    }
     pub fn timeout(mut self, limit: Duration) -> Self {
         self.timeout = Some(limit);
         self
@@ -175,9 +183,31 @@ impl Run<'_> {
             Output::Null => Stdio::null(),
             Output::Capture => Stdio::piped(),
         };
-        command.stdout(stdio(self.stdout));
-        command.stderr(stdio(self.stderr));
-        let mut child = match command.spawn() {
+        let mut merged = None;
+        if self.merge {
+            let Ok((reader, writer)) = std::io::pipe() else {
+                return Done {
+                    code: 126,
+                    out: String::new(),
+                };
+            };
+            let Ok(second) = writer.try_clone() else {
+                return Done {
+                    code: 126,
+                    out: String::new(),
+                };
+            };
+            command.stdout(writer);
+            command.stderr(second);
+            merged = Some(reader);
+        } else {
+            command.stdout(stdio(self.stdout));
+            command.stderr(stdio(self.stderr));
+        }
+        let spawned = command.spawn();
+        // The command keeps the parent's ends of a merged pipe; drop it so the reader ends.
+        drop(command);
+        let mut child = match spawned {
             Ok(child) => child,
             Err(e) => {
                 if self.stderr == Output::Inherit {
@@ -195,13 +225,20 @@ impl Run<'_> {
             })),
             _ => None,
         };
-        let reader = child.stdout.take().map(|mut pipe| {
-            std::thread::spawn(move || {
+        let reader = match merged {
+            Some(mut pipe) => Some(std::thread::spawn(move || {
                 let mut buffer = Vec::new();
                 let _ = pipe.read_to_end(&mut buffer);
                 buffer
-            })
-        });
+            })),
+            None => child.stdout.take().map(|mut pipe| {
+                std::thread::spawn(move || {
+                    let mut buffer = Vec::new();
+                    let _ = pipe.read_to_end(&mut buffer);
+                    buffer
+                })
+            }),
+        };
         let deadline = self.timeout.map(|t| Instant::now() + t);
         let status = loop {
             match child.try_wait() {
@@ -388,6 +425,7 @@ impl Ctx {
             stdin: Input::Inherit,
             stdout: Output::Inherit,
             stderr: Output::Inherit,
+            merge: false,
             timeout: None,
         }
     }
@@ -718,6 +756,18 @@ impl Ctx {
     pub fn is_file(&self, path: &str) -> bool {
         self.fsp(path).is_file()
     }
+    /// `[[ -x P ]]`
+    pub fn is_exec(&self, path: &str) -> bool {
+        is_executable(&self.fsp(path))
+    }
+    /// `[[ -r P ]]` for a regular file: it can be opened for reading.
+    pub fn readable(&self, path: &str) -> bool {
+        fs::File::open(self.fsp(path)).is_ok()
+    }
+    /// `platform_file_mode P` (`stat -c %a`): the permission bits in octal, no leading zero.
+    pub fn mode(&self, path: &str) -> Option<String> {
+        mode_of(&self.fsp(path))
+    }
     /// `[[ -s P ]]`
     pub fn nonempty(&self, path: &str) -> bool {
         fs::metadata(self.fsp(path)).is_ok_and(|m| m.len() > 0)
@@ -785,6 +835,19 @@ pub fn chmod(path: &Path, mode: u32) -> std::io::Result<()> {
 #[cfg(not(unix))]
 pub fn chmod(_path: &Path, _mode: u32) -> std::io::Result<()> {
     Ok(())
+}
+
+#[cfg(unix)]
+fn mode_of(path: &Path) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::metadata(path)
+        .ok()
+        .map(|m| format!("{:o}", m.permissions().mode() & 0o7777))
+}
+
+#[cfg(not(unix))]
+fn mode_of(_path: &Path) -> Option<String> {
+    None
 }
 
 #[cfg(unix)]
