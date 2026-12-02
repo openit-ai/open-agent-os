@@ -187,21 +187,23 @@ printf 'PASS: mocked macOS resources, shasum, secret owner/mode, paths, launchd,
       *TotalPhysicalMemory*) printf '16777216\r\n' ;;
       *Win32_PageFileUsage*) printf '4096\r\n' ;;
       *Get-TimeZone*) printf 'Korea Standard Time\r\n' ;;
+      *'GetCurrent().Name'*) printf 'MYPC\\tester\r\n' ;;
       *Get-Acl*) [[ ${mock_acl_fail:-0} == 0 ]] ;;
       *WindowsIdentity*User.Value*) printf 'S-1-5-21-1000\r\n' ;;
       *) return 1 ;;
     esac
   }
   # shellcheck disable=SC2317,SC2329
-  schtasks.exe() { [[ $* == *'/XML'* ]] && printf '<Task><Triggers><LogonTrigger></LogonTrigger></Triggers></Task>\n'; }
+  # The real Git Bash rewrites /Query unless MSYS2_ARG_CONV_EXCL is set; the mock refuses that case.
+  schtasks.exe() { [[ ${MSYS2_ARG_CONV_EXCL:-} == '*' && $* == *'/XML'* ]] && printf '<Task><Triggers><LogonTrigger></LogonTrigger></Triggers></Task>\n'; }
   # shellcheck disable=SC2317,SC2329
-  icacls.exe() { printf '%s\n' "$*" > "$temp_root/icacls.args"; }
+  icacls.exe() { [[ ${MSYS2_ARG_CONV_EXCL:-} == '*' ]] || return 1; printf '%s\n' "$*" > "$temp_root/icacls.args"; }
   # shellcheck disable=SC2317,SC2329
   sha256sum() { printf '%s  %s\n' "$(test_sha256 "$1")" "$1"; }
   # shellcheck disable=SC2317,SC2329
   hermes() {
     [[ $1 == gateway ]] || return 1
-    case $2 in status) printf 'Hermes_Gateway Status: running\n' ;; install) printf 'install\n' > "$temp_root/gateway-install" ;; esac
+    case $2 in status) printf 'Hermes_Gateway Status: running\n' ;; install) printf 'install USERNAME=%s\n' "${USERNAME:-}" > "$temp_root/gateway-install" ;; esac
   }
   [[ $(platform_hermes_home) == "$HOME/local/hermes" ]] || fail 'Windows LOCALAPPDATA conversion'
   [[ $(platform_path scripts) == "$HOME/local/hermes/scripts" && $(platform_path state) == "$HOME/.oaos-install/state.json" ]] || fail 'Windows platform paths'
@@ -224,6 +226,7 @@ printf 'PASS: mocked macOS resources, shasum, secret owner/mode, paths, launchd,
   )
   platform_install_hermes "$HOME/install.ps1" || fail 'Windows PowerShell installer invocation'
   grep -Fq -- '-ExecutionPolicy Bypass -File C:\mock\install.ps1' "$temp_root/ps-installer.args" || fail 'Windows installer path or invocation'
+  grep -Fq -- '-NonInteractive' "$temp_root/ps-installer.args" || fail 'Windows installer must skip the interactive hermes setup (no console under Git Bash)'
   platform_gateway_autostart check || fail 'Windows ONLOGON registration'
   OAOS_DRY_RUN=1; export OAOS_DRY_RUN
   platform_gateway_install >/dev/null
@@ -231,6 +234,7 @@ printf 'PASS: mocked macOS resources, shasum, secret owner/mode, paths, launchd,
   OAOS_DRY_RUN=0; export OAOS_DRY_RUN
   platform_gateway_install || fail 'Windows Hermes gateway install'
   [[ -e $temp_root/gateway-install ]] || fail 'Windows gateway install not called'
+  grep -Fxq 'install USERNAME=MYPC\tester' "$temp_root/gateway-install" || fail "Windows gateway install must get the real account (OpenSSH USERDOMAIN=WORKGROUP): $(cat "$temp_root/gateway-install")"
   printf 'secret\n' > "$HOME/win-secret"
   platform_secret_protect "$HOME/win-secret" || fail 'Windows ACL protection'
   grep -Fq '/inheritance:r' "$temp_root/icacls.args" || fail 'Windows icacls not invoked'
