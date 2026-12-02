@@ -46,12 +46,8 @@ pub fn run(ctx: &Ctx, opts: &Opts, stage: &str) -> i32 {
         "harness" => code(harness(ctx)),
         "cron" => code(cron(ctx)),
         "mail" => mail(ctx),
-        "verify" => {
-            ctx.cmd("bash")
-                .arg(format!("{}/bootstrap/verify/personal-verify.sh", ctx.repo))
-                .run()
-                .code
-        }
+        // The Rust verifier directly (`oaos verify personal`, §20); same rows and exit codes.
+        "verify" => super::verifier::personal(ctx, &[]),
         _ => 1,
     }
 }
@@ -434,12 +430,17 @@ fn install_wiki_hooks(ctx: &Ctx, wiki: &str) -> Step {
     install_hook(ctx, wiki, "post-commit", text::POST_COMMIT)
 }
 
-fn git<'a>(ctx: &'a Ctx, dir: &str) -> super::ctx::Run<'a> {
+pub(super) fn git<'a>(ctx: &'a Ctx, dir: &str) -> super::ctx::Run<'a> {
     ctx.cmd("git").args(["-C", dir])
 }
 
 /// The remote whose URL is the relay (native or Git Bash spelling).
-fn relay_remote(ctx: &Ctx, wiki_native: &str, relay: &str, relay_native: &str) -> Option<String> {
+pub(super) fn relay_remote(
+    ctx: &Ctx,
+    wiki_native: &str,
+    relay: &str,
+    relay_native: &str,
+) -> Option<String> {
     let names = git(ctx, wiki_native)
         .arg("remote")
         .capture()
@@ -457,7 +458,7 @@ fn relay_remote(ctx: &Ctx, wiki_native: &str, relay: &str, relay_native: &str) -
     })
 }
 
-fn is_bare(ctx: &Ctx, dir_native: &str) -> bool {
+pub(super) fn is_bare(ctx: &Ctx, dir_native: &str) -> bool {
     git(ctx, dir_native)
         .args(["rev-parse", "--is-bare-repository"])
         .capture()
@@ -1284,7 +1285,7 @@ fn mail_steps(ctx: &Ctx) -> Result<i32, i32> {
 
 /// `oaos_himalaya_account_check CONFIG oaos-personal`: envelope list within 30 s, output
 /// discarded (it would show mail subjects).
-fn himalaya_account_check(ctx: &Ctx, config: &str) -> bool {
+pub(super) fn himalaya_account_check(ctx: &Ctx, config: &str) -> bool {
     let Some(bin) = ctx.which("himalaya") else {
         return false;
     };

@@ -12,7 +12,9 @@ env:
 jobs:
   personal-smoke:
     name: Personal smoke (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # macOS runs on the project's own MacBook (self-hosted runner `oaos-mac`, docs/ci.md); the
+    # matrix value keeps the required check name "Personal smoke (macos-latest)".
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted","macOS","ARM64","oaos-mac"]') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -22,9 +24,15 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # GitHub-hosted runners install Python 3.11 here. The self-hosted Mac (docs/ci.md) has 3.11
+      # preinstalled for its runner account: setup-python's macOS builds expect /Users/runner.
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: '3.11'
+      - name: Require the preinstalled Python 3.11 (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: python3 -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version'
 
       - name: Expose setup-python as python3 in Git Bash
         if: runner.os == 'Windows'
@@ -142,7 +150,8 @@ jobs:
             bootstrap/tests/personal-mail-smoke.sh \
             bootstrap/tests/personal-to-project-migrate-smoke.sh \
             bootstrap/tests/project-install-diff.sh \
-            bootstrap/tests/migrate-diff.sh
+            bootstrap/tests/migrate-diff.sh \
+            bootstrap/tests/verify-diff.sh
 
       - name: ShellCheck Company edition shell files
         if: runner.os == 'Linux'

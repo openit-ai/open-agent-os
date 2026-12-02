@@ -13,6 +13,8 @@ mod project_stack;
 mod project_text;
 mod stages;
 mod text;
+mod verifier;
+mod verifier_project;
 
 use std::sync::LazyLock;
 
@@ -21,6 +23,8 @@ use regex::Regex;
 use ctx::{Ctx, Lane, PROJECT_STAGES, STAGES};
 
 pub use migrate::personal_to_project;
+pub use verifier::verify_personal;
+pub use verifier_project::verify_project;
 
 static STAGE_LIST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z]+(,[a-z]+)*$").expect("built-in pattern is valid"));
@@ -256,32 +260,14 @@ fn run_edition(edition: &Edition, args: &[String]) -> i32 {
         ctx.info(&format!("Running {stage}."));
         let code = (edition.run_stage)(&ctx, &opts, stage);
         if *stage == "verify" {
-            let code = match code {
-                0 => {
-                    ctx.stage_mark("verify", "verified", "All automated checks PASS");
-                    ctx.info("verify: all checks PASS.");
-                    0
-                }
-                2 => {
-                    ctx.stage_mark(
-                        "verify",
-                        "applied",
-                        "No FAIL; MANUAL checks pending human evidence",
-                    );
-                    ctx.warn("verify: no FAIL, but MANUAL checks are pending (exit 2).");
-                    2
-                }
-                3 => {
-                    ctx.stage_mark("verify", "blocked", "Verifier could not run");
-                    ctx.warn("verify blocked.");
-                    3
-                }
-                _ => {
-                    ctx.stage_mark("verify", "failed", "One or more checks FAIL");
-                    ctx.warn("verify: one or more checks FAIL.");
-                    1
-                }
-            };
+            let outcome = verify_outcome(code);
+            ctx.stage_mark("verify", outcome.status, outcome.detail);
+            if outcome.code == 0 {
+                ctx.info(outcome.message);
+            } else {
+                ctx.warn(outcome.message);
+            }
+            let code = outcome.code;
             note(code);
             continue;
         }
@@ -312,6 +298,46 @@ fn run_edition(edition: &Edition, args: &[String]) -> i32 {
     }
     show_table(&ctx);
     result
+}
+
+/// How the verify stage records a verifier exit code (C-87).
+#[derive(Debug, PartialEq, Eq)]
+struct VerifyOutcome {
+    code: i32,
+    status: &'static str,
+    detail: &'static str,
+    message: &'static str,
+}
+
+/// C-87: 0 → verified, 2 → applied (MANUAL pending), 3 → blocked, anything else → failed (1).
+fn verify_outcome(code: i32) -> VerifyOutcome {
+    let (code, status, detail, message) = match code {
+        0 => (
+            0,
+            "verified",
+            "All automated checks PASS",
+            "verify: all checks PASS.",
+        ),
+        2 => (
+            2,
+            "applied",
+            "No FAIL; MANUAL checks pending human evidence",
+            "verify: no FAIL, but MANUAL checks are pending (exit 2).",
+        ),
+        3 => (3, "blocked", "Verifier could not run", "verify blocked."),
+        _ => (
+            1,
+            "failed",
+            "One or more checks FAIL",
+            "verify: one or more checks FAIL.",
+        ),
+    };
+    VerifyOutcome {
+        code,
+        status,
+        detail,
+        message,
+    }
 }
 
 const OFFICIAL_REPO: &str = "openit-ai/open-agent-os";
@@ -365,6 +391,24 @@ mod tests {
         assert!(!official("https://github.com/someone/open-agent-os.git"));
         assert!(!official("https://example.com/openit-ai/open-agent-os"));
         assert!(!official(""));
+    }
+
+    #[test]
+    fn verify_stage_mapping() {
+        let pick = |c: i32| {
+            let o = verify_outcome(c);
+            (o.code, o.status)
+        };
+        assert_eq!(pick(0), (0, "verified"));
+        assert_eq!(pick(2), (2, "applied"));
+        assert_eq!(pick(3), (3, "blocked"));
+        for other in [1, 4, 124, 127, -1] {
+            assert_eq!(pick(other), (1, "failed"));
+        }
+        assert_eq!(
+            verify_outcome(2).message,
+            "verify: no FAIL, but MANUAL checks are pending (exit 2)."
+        );
     }
 
     #[test]
