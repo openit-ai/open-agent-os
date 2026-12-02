@@ -12,6 +12,23 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$repo_root/bootstrap/lib/mail.sh"
 oaos_hermes_path
 
+# The Rust installer (`oaos install personal`, docs/spec/oaos-cli.md §18) runs every stage the
+# same way. Use it when a verified binary has that command; otherwise this Shell code runs.
+# A dry run never downloads a binary (it changes nothing). OAOS_INSTALL_SHELL=1 keeps this
+# Shell code (comparison tests). Keep syntax compatible with macOS Bash 3.2.
+oaos_install_delegate() {
+  local arg bin offline=${OAOS_BIN_OFFLINE:-0}
+  [[ ${OAOS_INSTALL_SHELL:-0} != 1 ]] || return 0
+  os_detect >/dev/null 2>&1 || return 0
+  for arg in ${1+"$@"}; do [[ $arg != --dry-run ]] || offline=1; done
+  bin=$(OAOS_BIN_OFFLINE=$offline oaos_bin_for install personal 2>/dev/null) || return 0
+  [[ -n $bin ]] || return 0
+  OAOS_REPO_ROOT=$repo_root
+  export OAOS_REPO_ROOT
+  exec "$bin" install personal ${1+"$@"}
+}
+oaos_install_delegate ${1+"$@"}
+
 stages=(prep hermes llm telegram gateway wiki harness cron mail verify)
 export OAOS_STATE_EDITION=personal
 export OAOS_STAGES="${stages[*]}"
@@ -749,6 +766,9 @@ for stage in "${stages[@]}"; do
   ( set -Eeuo pipefail; run_stage "$stage" )
   code=$?
   set -e
+  # The subshell's PATH is lost: pick up a Hermes the hermes stage just installed, so later
+  # stages of this run find it (§18 D-1: they were blocked until the next run).
+  oaos_hermes_path
   if [[ $stage == verify ]]; then
     case $code in
       0) stage_mark verify verified 'All automated checks PASS'; info 'verify: all checks PASS.' ;;
