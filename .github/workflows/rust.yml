@@ -128,7 +128,8 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     needs: check
-    runs-on: ${{ matrix.os }}
+    # aarch64-apple-darwin builds on the self-hosted MacBook runner `oaos-mac` (docs/ci.md).
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted","macOS","ARM64","oaos-mac"]') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
