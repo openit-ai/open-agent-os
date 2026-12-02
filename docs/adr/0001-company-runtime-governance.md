@@ -1,6 +1,7 @@
 # ADR 0001 — Company 런타임 거버넌스 연결 (O2·O3)
 
-- 상태: **제안(Proposed)** — Hermes 설계 검토 후 승인 시 `docs/architecture.md` §4.3·§6과 `docs/company-design.md`에 반영
+- 상태: **승인(Accepted)** — 2026-12-02 마스터 승인. 구현은 ADR 0003 R3(Company Rust 서비스)에서 한다: 거버넌스 API·OAuth 콜백·Slack 이벤트는 Rust Company 서비스에, `oaos-governance` 플러그인은 Hermes 인터페이스상 Python 얇은 클라이언트로 둔다. `docs/architecture.md` §4.3·§6·`docs/company-design.md` 반영은 R3 첫 PR에서 한다
+- ~~상태: 제안(Proposed) — Hermes 설계 검토 후 승인 시 반영~~
 - 날짜: 2026-11-17
 - 관련: `docs/company-design.md` §10 O2(런타임 미연결)·O3(OAuth·Slack 이벤트 미구현), `docs/architecture.md` §4.3·§6
 - 근거 조사: Hermes Agent 소스(커밋 `3b42157858`, 2026-11-09)의 플러그인·게이트웨이 확장 지점
@@ -22,7 +23,7 @@ Company 거버넌스(정책 판정·JIT 승인·감사·개인 자격 격리·LL
 | OAuth·Slack 이벤트 수신 | 게이트웨이에 범용 HTTP 라우트 없음. 플러그인 OAuth는 프로필 단위 CLI 로그인 | **별도 서비스** |
 | 배포 | `hermes plugins install owner/repo --ref <sha> --enable`, 프로필마다 설치. 문서화된 `PluginContext`·훅은 하위 호환(최소 2개 마이너 릴리스 폐기 예고) | 사용 |
 
-## 3. 결정 (제안)
+## 3. 결정
 
 **Hermes 플러그인 1개 + 기존 Company 서비스 확장 + 구성원별 프로필**을 조합한다. 지원되는 확장 지점만 쓰고 Hermes 내부를 패치하지 않는다.
 

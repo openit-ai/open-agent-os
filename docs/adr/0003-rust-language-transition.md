@@ -32,7 +32,9 @@ OAOS는 현재 Shell 75개, Python 28개, SQL 39개 파일로 구현돼 있다(m
 | `bootstrap/lib` 공용 기능(플랫폼 판별·비밀값 저장·체크포인트·상태 파일)과 verify 판정 | **Rust 단일 CLI `oaos`** (`crates/oaos`) | 3 OS 동작을 코드 한 곳에서 처리하고 단위 시험을 붙인다 |
 | Project 포털 | **Rust 서비스** | loopback 바인딩·SQLite 유지 |
 | Company 콘솔·헬스·LLM 라우터·연동 어댑터·Vault | **Rust 서비스·라이브러리** | BUSL-1.1 크레이트로 분리 |
-| `editions/*/install.sh` | Shell 유지(얇게) | 바이너리 내려받기 → SHA-256 확인 → `oaos` 실행만 남긴다 |
+| Company 단계(`stages/*`)·read-back(`verify/*`)·마이그레이션 실행기 | **Rust**(2026-12-02 개정) | read-back SQL은 SQL로 둔다 |
+| Company 거버넌스 Hermes 플러그인(ADR 0001 §3) | Python(Hermes 플러그인 인터페이스) | Rust 거버넌스 API를 부르는 얇은 클라이언트만 둔다 |
+| `editions/*/install.sh` | ~~Shell 유지(얇게)~~ → **설치 단계 본문까지 Rust**(2026-12-02 개정) | 진입점 `install.sh`는 바이너리 내려받기 → SHA-256 확인 → `oaos install <에디션>` 실행만 남긴다. 단계 본문(외부 명령 호출 포함)도 `oaos`가 한다 |
 | 스모크 시험 `bootstrap/tests/*` | Shell 유지 | 전환의 정답 역할. 전환 중에는 고치지 않는다 |
 | `skills/*/scripts` | Python 유지 | Hermes 스킬은 에이전트가 읽고 고쳐 쓰는 도구 |
 | DB 마이그레이션 | SQL 유지 | — |
@@ -46,6 +48,12 @@ OAOS는 현재 Shell 75개, Python 28개, SQL 39개 파일로 구현돼 있다(m
 5. **측정**: RSS, 기동 시간, 바이너리 크기, 시험 수와 통과율을 옛 구현과 비교해 기록한다.
 
 "URL 하나로 구축" 원칙은 그대로다. 최종 사용자는 Rust를 설치하지 않는다. 설치기는 미리 빌드한 바이너리를 체크섬으로 확인한 뒤 실행한다.
+
+### 2.1 범위 개정 (2026-12-02 마스터 지시 — "전체 프로젝트를 Rust로 교체")
+
+- 이전 결정은 설치 단계 본문·호스트 변경을 Shell에 남겼다(명세 `spec/oaos-cli.md` §9). 이를 바꿔 **OAOS가 실행하는 구현은 모두 Rust**로 옮긴다.
+- 남기는 것(기술적 이유): SQL 마이그레이션·read-back SQL, Hermes가 요구하는 Python 플러그인 인터페이스(얇은 클라이언트), 스킬 문서와 스킬 스크립트(에이전트가 읽고 고치는 도구), 스모크 시험(두 구현을 비교하는 정답), "URL 하나로 구축"을 위한 최소 시작 스크립트(`install.sh`·`install.ps1` — 바이너리를 받아 확인하고 넘기기만 함).
+- 순서: R2 마무리(v2.4.0 릴리스·lock) → Personal 설치기·verify → Project 설치기·verify·이전 → Company 단계·read-back·앱(R3, ADR 0001 구현 포함) → R4 옛 구현 제거.
 
 ## 3. 단계
 
