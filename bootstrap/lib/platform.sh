@@ -467,7 +467,11 @@ platform_windows_install_hermes() {
   if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info 'Would run saved official PowerShell Hermes installer.'; return 0; fi
   native=$(platform_windows_convert_path to-native "$1") || return 3
   native_home=$(platform_windows_convert_path to-native "$(platform_hermes_home)") || return 3
-  HERMES_HOME=$native_home powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$native" -HermesHome "$native_home"
+  # -NonInteractive: the installer's last stage runs the interactive `hermes setup`, which needs a
+  # Windows console and fails under Git Bash/mintty or SSH (TERM=xterm-256color,
+  # NoConsoleScreenBufferError; V1 Windows 11, 2026-12-02). OAOS configures the model and
+  # Telegram in its own llm/telegram stages, so that prompt is not needed.
+  HERMES_HOME=$native_home powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$native" -HermesHome "$native_home" -NonInteractive
 }
 platform_windows_ps() { powershell.exe -NoProfile -NonInteractive -Command "$1"; }
 platform_windows_memory_kib() {
@@ -497,7 +501,8 @@ platform_windows_secret_protect() {
   native=$(platform_windows_convert_path to-native "$1") || return 3
   sid=$(platform_windows_ps '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value' | tr -d '\r') || return 3
   [[ $sid =~ ^S-1- ]] || return 3
-  icacls.exe "$native" /inheritance:r /grant:r "*$sid:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' >/dev/null || return 3
+  # MSYS2_ARG_CONV_EXCL: Git Bash would rewrite /options as paths (C:/Program Files/Git/...).
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "$native" /inheritance:r /grant:r "*$sid:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' >/dev/null || return 3
   platform_windows_secret_check "$1"
 }
 platform_windows_secret_check() {
@@ -544,7 +549,17 @@ platform_windows_sha256() {
 platform_windows_atomic_write() { platform_portable_atomic_write "$1"; }
 platform_windows_gateway_install() {
   if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info 'Would install Hermes gateway.'; return 0; fi
-  HERMES_GATEWAY_INSTALL_START_ON_LOGIN=1 hermes gateway install --start-on-login --start-now >/dev/null
+  local identity
+  # Hermes builds the task's <UserId> from USERDOMAIN\USERNAME. Over OpenSSH USERDOMAIN is
+  # "WORKGROUP", so schtasks fails with "No mapping between account names and security IDs"
+  # (V1 Windows 11, 2026-12-02). Hand it the real account (MACHINE\user or DOMAIN\user);
+  # Hermes uses a USERNAME that already holds a backslash as-is.
+  identity=$(platform_windows_ps '[Security.Principal.WindowsIdentity]::GetCurrent().Name' 2>/dev/null | tr -d '\r' || true)
+  if [[ $identity == *\\* ]]; then
+    USERNAME=$identity HERMES_GATEWAY_INSTALL_START_ON_LOGIN=1 hermes gateway install --start-on-login --start-now >/dev/null
+  else
+    HERMES_GATEWAY_INSTALL_START_ON_LOGIN=1 hermes gateway install --start-on-login --start-now >/dev/null
+  fi
 }
 platform_windows_gateway_status() {
   local status
@@ -552,6 +567,9 @@ platform_windows_gateway_status() {
   platform_gateway_status_text_running "$status"
 }
 platform_windows_gateway_service_present() { platform_windows_gateway_autostart registered; }
+# Git Bash rewrites a leading-slash argument such as /Query into C:/Program Files/Git/Query, so every
+# schtasks/icacls call disables that conversion (V1 Windows 11, 2026-12-02: the ONLOGON task existed
+# but /Query always failed and the stage reported BLOCKED).
 platform_windows_gateway_autostart() {
   local action=${1:-check} status task
   [[ $action == registered || $action == check || $action == ensure ]] || return 1
@@ -559,7 +577,7 @@ platform_windows_gateway_autostart() {
   task=$(printf '%s\n' "$status" | sed -n 's/.*\(Hermes_Gateway[^[:space:]]*\).*/\1/p' | awk 'NR==1 {print}')
   task=${task:-Hermes_Gateway}
   task=${task%:}
-  if command -v schtasks.exe >/dev/null 2>&1 && schtasks.exe /Query /TN "$task" /XML 2>/dev/null | grep -Ei '<([[:alnum:]_]+:)?LogonTrigger([[:space:]>])' >/dev/null; then
+  if command -v schtasks.exe >/dev/null 2>&1 && MSYS2_ARG_CONV_EXCL='*' schtasks.exe /Query /TN "$task" /XML 2>/dev/null | grep -Ei '<([[:alnum:]_]+:)?LogonTrigger([[:space:]>])' >/dev/null; then
     :
   elif [[ -n ${APPDATA:-} ]]; then
     local startup
