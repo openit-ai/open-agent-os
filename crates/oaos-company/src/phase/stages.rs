@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Company edition: see LICENSE-COMPANY at the repository root.
-//! `editions/company/stages/c01.sh` … `c18.sh` and `adapters.sh`: each `company_<phase>_apply`
+//! `editions/company/stages/c01.sh` … `c19.sh` and `adapters.sh`: each `company_<phase>_apply`
 //! (Ok = applied, `Code(3)` = blocked, other = failed, `Die` = ERROR and exit 1). Messages,
 //! files, units and external calls are those of the Shell (docs/spec/company-stages.md §4).
 
@@ -2431,5 +2431,200 @@ pub fn c18(ctx: &Ctx) -> Res {
     ));
     ctx.info("  bash editions/company/plugins/oaos-governance/install.sh --enable HERMES_HOME");
     ctx.info("Then run an assistant read, a write that waits for a different administrator in the console approvals screen and its single approved run, and run the E read-back.");
+    Ok(())
+}
+
+// --- C19 -----------------------------------------------------------------------------------
+
+/// `company_c19_bin`
+pub fn c19_bin(ctx: &Ctx) -> String {
+    format!("{}/oaos-company", app_dir(ctx))
+}
+/// `company_c19_plugin_dir`
+pub fn c19_plugin_dir(ctx: &Ctx) -> String {
+    format!("{}/plugins/oaos-governance", app_dir(ctx))
+}
+/// `company_c19_hermes_home`
+pub fn c19_hermes_home(ctx: &Ctx) -> String {
+    ctx.var("OAOS_COMPANY_HERMES_HOME")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| format!("{}/.hermes", ctx.home()))
+}
+/// `company_c19_bin_ok`
+pub fn c19_bin_ok(ctx: &Ctx) -> bool {
+    let bin = c19_bin(ctx);
+    ctx::executable(&bin)
+        && ctx::is_file(&bin)
+        && ctx
+            .cmd(&bin)
+            .arg("help")
+            .capture()
+            .err_null()
+            .run()
+            .text()
+            .contains("oaos-company profile provision")
+}
+/// `company_c19_hermes_bin`: the absolute path of the Hermes CLI.
+pub fn c19_hermes_bin(ctx: &Ctx) -> Option<String> {
+    let name = ctx
+        .var("OAOS_COMPANY_HERMES_BIN")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "hermes".to_owned());
+    ctx.which(&name)
+        .filter(|p| p.starts_with('/') && ctx::executable(p))
+}
+/// `company_c19_hermes_ok`
+pub fn c19_hermes_ok(ctx: &Ctx) -> bool {
+    c19_hermes_bin(ctx).is_some() && ctx::is_dir(&c19_hermes_home(ctx))
+}
+
+/// `sha256sum --quiet -c SHA256SUMS` in `dir`.
+fn c19_sums_ok(dir: &str) -> bool {
+    let Some(sums) = ctx::read_text(&format!("{dir}/SHA256SUMS")) else {
+        return false;
+    };
+    let mut any = false;
+    for line in sums.lines().filter(|l| !l.trim().is_empty()) {
+        let Some((hash, file)) = line.split_once("  ") else {
+            return false;
+        };
+        if ctx::sha256_file(&format!("{dir}/{file}")).as_deref() != Some(hash) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// `company_c19_copy_plugin`
+fn c19_copy_plugin(ctx: &Ctx) -> bool {
+    let source = ctx.path("editions/company/plugins/oaos-governance");
+    let target = c19_plugin_dir(ctx);
+    if !c19_sums_ok(&source)
+        || !ctx::install_dir(&format!("{}/plugins", app_dir(ctx)), 0o700)
+        || !ctx::install_dir(&target, 0o700)
+    {
+        return false;
+    }
+    for file in ["install.sh", "plugin.yaml", "__init__.py", "SHA256SUMS"] {
+        if !ctx::install_file(
+            &format!("{source}/{file}"),
+            &format!("{target}/{file}"),
+            0o600,
+        ) {
+            return false;
+        }
+    }
+    ctx::chmod(&format!("{target}/install.sh"), 0o700) && c19_sums_ok(&target)
+}
+
+/// `company_c19_install_sync`
+fn c19_install_sync(ctx: &Ctx, hermes_bin: &str) -> bool {
+    let units = unit_dir(ctx);
+    let env = common::env_file(ctx);
+    if !ctx::install_dir(&units, 0o700) {
+        return false;
+    }
+    let service = format!("{units}/oaos-company-profile-sync.service");
+    let timer = format!("{units}/oaos-company-profile-sync.timer");
+    let home = c19_hermes_home(ctx);
+    ctx::write_text(
+        &service,
+        &format!(
+            "[Unit]\nDescription=OAOS Company member profile sync (short-lived access tokens, revocation)\n\n[Service]\nType=oneshot\nEnvironmentFile={env}\nEnvironment=OAOS_COMPANY_PLUGIN_DIR={}\nEnvironment=OAOS_COMPANY_HERMES_BIN={hermes_bin}\nEnvironment=OAOS_COMPANY_HERMES_HOME={home}\nExecStart={} profile sync {env}\nUMask=0077\n{}\n",
+            c19_plugin_dir(ctx),
+            c19_bin(ctx),
+            common::job_unit_hardening(Some(&home)).join("\n")
+        ),
+    );
+    ctx::write_text(
+        &timer,
+        "[Unit]\nDescription=OAOS Company member profile sync timer\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=5min\nUnit=oaos-company-profile-sync.service\n\n[Install]\nWantedBy=timers.target\n",
+    );
+    ctx::chmod(&service, 0o600);
+    ctx::chmod(&timer, 0o600);
+    if !user_systemctl(ctx, &["daemon-reload"]).ok() {
+        return false;
+    }
+    if !ctx
+        .cmd("systemctl")
+        .args([
+            "--user",
+            "enable",
+            "--now",
+            "oaos-company-profile-sync.timer",
+        ])
+        .out_null()
+        .run()
+        .ok()
+    {
+        return false;
+    }
+    common::user_unit_ready(ctx, "oaos-company-profile-sync.timer")
+}
+
+pub fn c19(ctx: &Ctx) -> Res {
+    let env = common::env_file(ctx);
+    stage_ready(ctx, "c19", &["c05", "c10", "c18"])?;
+    let Some((org, _admin)) = admin(ctx) else {
+        return Err(blocked(
+            ctx,
+            "C19 BLOCKED: a single organization with an active G10 administrator is required.",
+        ));
+    };
+    if !c19_bin_ok(ctx) {
+        return Err(blocked(
+            ctx,
+            "C19 BLOCKED: the console binary must provide oaos-company profile; rerun C10 with the current binary.",
+        ));
+    }
+    let Some(hermes_bin) = c19_hermes_bin(ctx).filter(|_| c19_hermes_ok(ctx)) else {
+        return Err(blocked(
+            ctx,
+            "C19 BLOCKED: the Hermes CLI and its home (OAOS_COMPANY_HERMES_BIN, OAOS_COMPANY_HERMES_HOME) are required on this account.",
+        ));
+    };
+    common::stage_migrate(ctx, "c19", 11)?;
+    if !c19_copy_plugin(ctx) {
+        return Err(failed(
+            ctx,
+            "C19 pinned oaos-governance plugin copy failed.",
+        ));
+    }
+    let Some(members) = maint_query(
+        ctx,
+        &format!(
+            "SELECT m.project_user_id FROM company.members m
+     WHERE m.org_id = '{org}'::uuid AND m.state = 'active' ORDER BY m.created_at, m.id"
+        ),
+    ) else {
+        return Err(failed(ctx, "C19 member list failed."));
+    };
+    let mut count = 0;
+    for member in members.split('\n').filter(|m| !m.is_empty()) {
+        if !ctx
+            .cmd(&c19_bin(ctx))
+            .args(["profile", "provision", &env, "--member", member])
+            .env("OAOS_COMPANY_PLUGIN_DIR", c19_plugin_dir(ctx))
+            .env("OAOS_COMPANY_HERMES_BIN", hermes_bin.clone())
+            .env("OAOS_COMPANY_HERMES_HOME", c19_hermes_home(ctx))
+            .out_null()
+            .run()
+            .ok()
+        {
+            return Err(failed(ctx, "C19 member profile provisioning failed."));
+        }
+        count += 1;
+    }
+    if !c19_install_sync(ctx, &hermes_bin) {
+        return Err(failed(
+            ctx,
+            "C19 profile sync timer could not be installed.",
+        ));
+    }
+    ctx.info(&format!(
+        "C19 provisioned {count} member profile(s): pinned oaos-governance, member-bound token file, gateway.profile_routes; profile sync timer enabled."
+    ));
+    ctx.info("Run the Hermes multiplexing gateway for these profiles on this account (not as hermes-gateway.service), let two members each use their assistant, then run the E read-back.");
     Ok(())
 }

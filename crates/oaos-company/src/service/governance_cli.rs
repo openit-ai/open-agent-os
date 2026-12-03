@@ -53,7 +53,7 @@ fn parse(args: &[OsString]) -> Option<Options> {
     Some(options)
 }
 
-fn slug_ok(value: &str) -> bool {
+pub(crate) fn slug_ok(value: &str) -> bool {
     let bytes = value.as_bytes();
     (2..=63).contains(&bytes.len())
         && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
@@ -63,7 +63,7 @@ fn slug_ok(value: &str) -> bool {
 }
 
 /// Process environment overlaid with the EnvironmentFile's `NAME=value` lines.
-fn environment(env_file: &OsString) -> Result<HashMap<String, String>, String> {
+pub(crate) fn environment(env_file: &OsString) -> Result<HashMap<String, String>, String> {
     use std::os::unix::ffi::OsStrExt as _;
     let lines = crate::vault::secure_lines(env_file.as_bytes()).map_err(|e| e.to_string())?;
     let mut env: HashMap<String, String> = std::env::vars_os()
@@ -98,7 +98,7 @@ fn cell(row: &Row, index: usize) -> String {
 
 /// Write `token\n` to a new 0600 file next to `out`, then rename it over `out`. `out` may be
 /// replaced only when it is a regular file of this account (re-issue rotates the token file).
-fn write_token(out: &Path, token: &str) -> Result<(), &'static str> {
+pub(crate) fn write_token(out: &Path, token: &str) -> Result<(), &'static str> {
     let uid = rustix::process::getuid().as_raw();
     let dir = match out.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),

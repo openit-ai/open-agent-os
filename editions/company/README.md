@@ -355,7 +355,7 @@ editions/company/
 | 023 | 보정, 기준 12 | C17 | `maintenance_purge`를 `oaos_company_maintenance` 소유 SECURITY DEFINER로, 실행은 `oaos_company_maint`만(O7) |
 | 024 | 보정, 기준 4 | C05+ | Vault 키 버전 회전 함수(`vault_*`, 유지보수 역할 소유)·재암호화 트리거(O5) |
 
-Phase별 `--through`: C01 1, C03 2, C04 3, C05 4, C06 6, C07 8, C08 9, C09 10, C10 11, C11~C14 7, C16 8, C17 12, C18 11(보정 025·026). 버전이 연속이므로 `--through N`은 N 이하의 미적용 기준 버전도 함께 적용하고, 보정은 기준 버전이 N 이하일 때 소유 역할 경로(C02 이후)에서 적용됩니다.
+Phase별 `--through`: C01 1, C03 2, C04 3, C05 4, C06 6, C07 8, C08 9, C09 10, C10 11, C11~C14 7, C16 8, C17 12, C18 11(보정 025·026), C19 11(보정 027). 버전이 연속이므로 `--through N`은 N 이하의 미적용 기준 버전도 함께 적용하고, 보정은 기준 버전이 N 이하일 때 소유 역할 경로(C02 이후)에서 적용됩니다.
 
 ### 역할과 쓰기 경계
 
@@ -382,7 +382,7 @@ oaos_company_maint         O       X        maintenance_purge·vault_key_usage·
 
 ## 상태
 
-Company 통합은 **P2 로드맵**입니다 — 필요한 자산 선별 흡수 + 선택 연동 + 멀티 LLM 라우팅 + 최종 검증·운영 인계가 순차 반영됩니다. 현재는 Personal → Project 순서로 구축하며, Company는 같은 코어 위에 거버넌스를 얹는 구조입니다. C01~C17 설치기·마이그레이션·read-back이 공개 트리에 있고, 각 Phase는 E 실설치와 read-back 증거가 있어야 `verified`가 됩니다. 정책·JIT 승인·Secret Vault·ACL 검색·LLM 라우팅은 **DB 수준 강제**(함수·트리거·RLS)로 구현되어 있습니다. 이를 비서 요청 경로에 연결하는 거버넌스 API(`oaos-company serve`의 0600 유닉스 소켓, 프로필별 서비스 토큰)·콘솔 `승인 요청` 화면·Hermes 플러그인 [`oaos-governance`](plugins/oaos-governance/README.md)(모든 도구 호출 판정, 실패 시 차단)는 ADR 0001 R1·R2로 들어왔고(C18 단계 `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`, 마이그레이션 025·026, [단계 명세](../../docs/spec/company-stages.md)), 구성원 프로필 자동화·LLM 게이트웨이·OAuth 콜백·Slack 이벤트 수신은 아직 연결 전입니다. 선택 연동은 실제 외부 왕복 증거 없이 `verified`가 되지 않습니다.
+Company 통합은 **P2 로드맵**입니다 — 필요한 자산 선별 흡수 + 선택 연동 + 멀티 LLM 라우팅 + 최종 검증·운영 인계가 순차 반영됩니다. 현재는 Personal → Project 순서로 구축하며, Company는 같은 코어 위에 거버넌스를 얹는 구조입니다. C01~C17 설치기·마이그레이션·read-back이 공개 트리에 있고, 각 Phase는 E 실설치와 read-back 증거가 있어야 `verified`가 됩니다. 정책·JIT 승인·Secret Vault·ACL 검색·LLM 라우팅은 **DB 수준 강제**(함수·트리거·RLS)로 구현되어 있습니다. 이를 비서 요청 경로에 연결하는 거버넌스 API(`oaos-company serve`의 0600 유닉스 소켓, 프로필별 서비스 토큰)·콘솔 `승인 요청` 화면·Hermes 플러그인 [`oaos-governance`](plugins/oaos-governance/README.md)(모든 도구 호출 판정, 실패 시 차단)는 ADR 0001 R1·R2로 들어왔고(C18 단계 `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`, 마이그레이션 025·026, [단계 명세](../../docs/spec/company-stages.md)), 구성원 프로필 자동화(C19, `oaos-company profile`, 마이그레이션 027 — 구성원마다 Hermes 프로필·구성원 결속 토큰·`gateway.profile_routes`, 본인 Vault 행의 짧은 수명 접근 토큰만 동기화)는 ADR 0001 R3로 들어왔고, LLM 게이트웨이·OAuth 콜백·Slack 이벤트 수신은 아직 연결 전입니다. 선택 연동은 실제 외부 왕복 증거 없이 `verified`가 되지 않습니다.
 
 ## 라이선스
 
