@@ -25,9 +25,11 @@ pub mod governance;
 pub mod governance_cli;
 pub mod http;
 pub mod llm_gateway;
+pub mod oauth;
 pub mod profiles;
 pub mod project_api;
 pub mod pyjson;
+pub mod slack;
 pub mod util;
 
 use std::collections::HashMap;

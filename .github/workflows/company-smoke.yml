@@ -133,6 +133,13 @@ jobs:
           OAOS_SMOKE_SUITE=company-c20-smoke SMOKE_OAOS_COMPANY_BIN=$RUNNER_TEMP/oaos-company \
             pg_virtualenv bash -e -o pipefail bootstrap/tests/company-c20-smoke.sh
 
+      - name: OAuth callback and Slack events (ADR 0001 R5, binary only)
+        # docs/spec/company-service.md §14: migration 028 and its SQL contract, the console
+        # OAuth flow and Slack Events receiver against local fake providers (real services: V3).
+        run: |
+          OAOS_SMOKE_SUITE=company-oauth-slack-smoke SMOKE_OAOS_COMPANY_BIN=$RUNNER_TEMP/oaos-company \
+            pg_virtualenv bash -e -o pipefail bootstrap/tests/company-oauth-slack-smoke.sh
+
       - name: The binary path ran (call log)
         run: |
           log=$RUNNER_TEMP/company-calls.log
@@ -146,7 +153,8 @@ jobs:
                       'company-governance-smoke governance list' \
                       'company-c19-smoke profile provision' 'company-c19-smoke profile sync' \
                       'company-c19-smoke profile check' 'company-c19-smoke profile revoke' \
-                      'company-c20-smoke profile provision'; do
+                      'company-c20-smoke profile provision' \
+                      'company-oauth-slack-smoke profile provision'; do
             grep -q "^$call " "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
           done
           # R3-d: install.sh, company-verify.sh and migrate.sh delegated to the binary.
@@ -162,6 +170,7 @@ jobs:
             grep -q "^$suite migrate schema" "$log" || { echo "no '$suite migrate schema' call through oaos-company"; exit 1; }
           done
           for call in 'company-c09-smoke serve --stage c09' 'company-c10-smoke serve' \
-                      'company-governance-smoke serve' 'company-c20-smoke llm-gateway'; do
+                      'company-governance-smoke serve' 'company-c20-smoke llm-gateway' \
+                      'company-oauth-slack-smoke serve'; do
             grep -qx "$call" "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
           done

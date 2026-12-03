@@ -77,7 +77,8 @@ serve: the console service of editions/company/app/console_app.py on 127.0.0.1:8
   (--stage c09: console.py on $OAOS_COMPANY_CONSOLE_PORT). Same routes, pages, cookies and
   SQL; runs until stopped (3 console secret missing or unsupported libpq setting · 1 cannot
   listen or usage). serve also answers the ADR 0001 governance API on the 0600 unix socket
-  ~/.config/oaos-company/governance.sock (never on the TCP port).
+  ~/.config/oaos-company/governance.sock (never on the TCP port), and receives the member
+  OAuth delegation (/company/oauth/start|callback) and Slack events (/company/slack/events).
 install / verify: the Company phases C01-C20 and their read-backs, same options, messages,
   state file, evidence JSON and exit codes as editions/company/install.sh (0 applied · 3
   blocked · 1 error) and bootstrap/verify/company-verify.sh (0 pass · 1 fail · 2 MANUAL ·
