@@ -2,7 +2,7 @@
 <!-- Company edition: see LICENSE-COMPANY at the repository root. -->
 # Company 단계·검증 명세 — 설치기 C01~C18·read-back·증거 (ADR 0003 R3-d)
 
-- 상태: 명세·감사(R3-d, 2026-12-03). Shell 구현(`editions/company/install.sh`, `editions/company/stages/*.sh`, `editions/company/lib/{company,stage,migrate}.sh`, `bootstrap/verify/company-verify.sh`, `editions/company/verify/*.sh`, `editions/company/lib/evidence.py`)이 이 표의 기준 구현이다. Rust 구현(`oaos-company install|verify|evidence|migrate schema`)은 §9의 계획대로 다음 PR에서 이 표를 그대로 따른다. 옛 구현은 R4까지 대체 경로로 남는다.
+- 상태: 구현(R3-d, 2026-12-03). 1부(PR #74)는 명세·감사·C18 연결, 2부는 Rust 구현(`oaos-company install|verify|evidence|migrate schema`, §9). Shell 구현(`editions/company/install.sh`, `editions/company/stages/*.sh`, `editions/company/lib/{company,stage,migrate}.sh`, `bootstrap/verify/company-verify.sh`, `editions/company/verify/*.sh`, `editions/company/lib/evidence.py`)이 이 표의 기준 구현이고, R4까지 대체 경로로 남는다.
 - 관련: [ADR 0003](../adr/0003-rust-language-transition.md) §2.1·§3 R3·§4, [ADR 0001](../adr/0001-company-runtime-governance.md) §6, [Company 계획](../company-plan.md), [Company 설계](../company-design.md), [Vault 명세](company-vault.md), [서비스 명세](company-service.md) §11, [`oaos` CLI 명세](oaos-cli.md) §1(상태)·§7(종료 코드).
 
 ## 1. 명령·종료 코드
@@ -154,18 +154,21 @@
 | A8 | `install.sh show_table`·`c17-verify.sh`의 `$(...)` 안 heredoc은 macOS Bash 3.2가 해석하지 못한다. Company는 Ubuntu 전용이라 실행 영향은 없다 | 두 파일 | 그대로, 새 Shell에는 쓰지 않는다 |
 | E1 | 시험 기대값 변경: `company-smoke.sh`의 단계 수 17→18·도움말 `c01 through c18`, `company-c02-smoke.sh`의 "잘못된 단계" 예시 `c18`→`c19`. 단언을 약하게 한 것이 아니라 C18이 유효해져서 바꿨다 | 두 스모크 | 반영 |
 
-## 9. Rust 전환 계획 (다음 PR, R3-d 2부)
+## 9. Rust 구현 (R3-d 2부)
 
-| 옛 구현 | Rust |
+| 옛 구현 | Rust (`crates/oaos-company/src/phase/`) |
 |---|---|
-| `install.sh` + `stages/*.sh` + `lib/{company,stage}.sh` | `oaos-company install --stage cNN [--dry-run] [--status] [--help]` |
-| `company-verify.sh` + `verify/*.sh` | `oaos-company verify --phase cNN --read-back [--help]` |
-| `lib/migrate.sh` | `oaos-company migrate schema [--check] [--through N]` |
-| `lib/evidence.py` | `oaos-company evidence PHASE CODE STARTED FINISHED FILE`(검증기 내부에서도 같은 코드) |
+| `install.sh` + `stages/*.sh` + `lib/{company,stage}.sh` | `oaos-company install --stage cNN [--dry-run] [--status] [--help]` (`install.rs`·`stages.rs`·`common.rs`, 계획·메모 문장은 `text.rs`) |
+| `company-verify.sh` + `verify/*.sh` | `oaos-company verify --phase cNN --read-back [--help]` (`verify.rs`) |
+| `lib/migrate.sh` | `oaos-company migrate schema [--check] [--through N]` (`schema.rs`, 같은 잠금 연결·소유자 경로·정의자 이전) |
+| `lib/evidence.py` | `oaos-company evidence PHASE CODE STARTED FINISHED FILE`, 검증기는 같은 코드를 프로세스 안에서 부른다 (`evidence.rs`) |
 
-- 위임: Shell 진입점은 `oaos_install_delegate`와 같은 방식으로, 검증된 `oaos-company`의 `help`에 그 명령이 있으면 `OAOS_REPO_ROOT`를 넘겨 `exec`한다. `OAOS_COMPANY_SHELL=1`이면 Shell, `OAOS_COMPANY_BIN`이면 그 바이너리. `--dry-run`·`--help`는 내려받지 않는다.
-- 상태: 두 Rust 구현이 Apache-2.0 공유 크레이트 `crates/oaos-shared`(`state`, `secrets`)를 쓴다. `oaos`는 Company 코드에 의존하지 않는다.
-- 남는 Python·Shell 도우미(외부 호출로 그대로 부른다): `app/env-key.py`, `app/db-jobs.py`, `app/nginx-paths.py`, `app/health.py`, `app/backup.sh`, `app/maintenance.sh`, Python 콘솔(대체 경로). 제거는 R4.
+- **위임**: `editions/company/lib/delegate.sh`의 `company_delegate`가 세 진입점(`install.sh`·`company-verify.sh`·`migrate.sh`) 맨 앞에서, 검증된 `oaos-company`(`oaos_company_bin_for`: `OAOS_COMPANY_BIN` 또는 잠금 파일의 릴리스)의 `help`에 `install --stage`·`verify --phase`·`migrate schema`가 있으면 `OAOS_REPO_ROOT`를 넘겨 `exec`한다(`oaos_install_delegate`와 같은 방식). `OAOS_COMPANY_SHELL=1`이면 Shell. `--dry-run`·`--status`·`--help`는 내려받지 않는다. 바이너리는 저장소의 SQL·read-back·앱 파일을 `OAOS_REPO_ROOT`(없으면 현재 디렉터리 위쪽)에서 읽는다.
+- **실행 환경**: Shell의 `export`는 바이너리 안의 덮어쓰기 표(overlay)로 옮겨 모든 자식 프로세스에 전달한다(`unsafe_code` 금지라 프로세스 환경은 바꾸지 않는다). `>/dev/null 2>&1`, `$(...)`, read-back 하위 셸의 표준출력 수집(증거 JSON 입력), `bash migrate.sh`/`bash install.sh` 자식 실행(그 안의 `die`는 종료 코드 1, export는 호출자에 남지 않음)을 같은 의미로 구현했다. 로그 줄·가림(`oaos-shared::secrets`)·로그 파일은 `common.sh log_line`과 같다.
+- **외부 호출로 남긴 것**(Shell과 같은 인수): `psql`·`pg_dump`·`pg_restore`·`createdb`·`dropdb`·`runuser`·`sudo -n`·`systemctl`·`loginctl`·`nginx`·`openssl`·`curl`·`ss`·`getent`·`uname`·`id -un`·`date`(스모크가 `date +%s`를 모의한다)·`cp`(루트 경로)·`python3`(`env-key.py`·`db-jobs.py`·`nginx-paths.py`, Python `cryptography` 확인)·`oaos-company vault`·Python `vault.py`(대체 경로).
+- **프로세스 안으로 옮긴 것**(결과 동일): `sha256sum`·`stat`·`find`·`cmp`·`install`·`mktemp`·`chmod`·`tr`·`sed`·`grep`·`awk` 파싱, `jq`/Python 상태 읽기·쓰기(`oaos-shared::state`), 인라인 Python(`.env` 키 제거, 왕복 JSON, C17 백업 경과 시간, C10 콘솔 비밀 생성).
+- **의도한 차이**: `oaos-company help`와 `id -un` 결과를 한 번만 읽어 둔다(Shell은 부를 때마다 실행). 같은 결과·같은 외부 호출 순서의 범위에서 호출 횟수만 줄었다.
+- **남는 Python·Shell 도우미**(R4에서 정리): `app/env-key.py`, `app/db-jobs.py`, `app/nginx-paths.py`, `app/health.py`, `app/backup.sh`, `app/maintenance.sh`, `app/vault.py`·Python 콘솔(대체 경로), 그리고 이 표의 Shell·`evidence.py` 자체.
 
 ## 10. 시험
 
@@ -175,3 +178,6 @@
 | `bootstrap/tests/company-smoke.sh`·`company-c02-smoke.sh` | 18단계 상태 표·도움말, `c19` 거부(E1) |
 | `bootstrap/tests/company-governance-smoke.sh` §8 | C18 설치(의존 게이트·`blocked`, 바이너리 게이트, 적용·재시작 없음·안내), read-back(토큰 없음 MANUAL·`PASS=6`, 미사용 토큰 MANUAL, 실제 API 호출 후 `PASS=8`·verified, 토큰 미출력), 소켓 없음(read-back 1·두 행 FAIL, 설치 재시작 후 1·`failed`), 증거 JSON |
 | 기존 Company·Project·Personal 스모크 | 그대로 통과(상태 코드 변경 영향 확인) |
+| Company 스모크 전부, 바이너리 경로(`SMOKE_OAOS_COMPANY_BIN`) | 모든 스모크가 `OAOS_COMPANY_BIN`을 내보내 `install.sh`·`company-verify.sh`·`migrate.sh`가 `oaos-company`로 위임된다. CI는 호출 기록으로 `install --stage`·`verify --phase`·`migrate schema` 실행을 확인한다 |
+| `bootstrap/tests/company-stages-diff.sh`(`pg_virtualenv`, 바이너리 필요) | 같은 시나리오 40단계(도움말·상태·계획·사용법 오류·C01~C08·C11·C16 적용과 read-back·게이트 차단·C13/C16 잘못된 선택·C15/C17/C18 게이트·`migrate --check`)를 Shell과 Rust로 각각 새 DB·새 역할·같은 HOME에서 실행해 표준출력·표준오류·종료 코드·상태 파일·증거 JSON·외부 호출(인수 순서까지)을 시각·임의 이름·UUID 정규화 후 비교, 끝에 마이그레이션 이력·객체 소유자·스냅숏 비교. 이어서 `evidence.py`와 `oaos-company evidence`가 같은 입력(CRLF·유니코드·제어 문자·같은 길이 비밀 값·롤백 참조)에서 **바이트가 같은** 파일을 쓰는지 확인 |
+| `cargo test -p oaos-company` | 증거 직렬화(`indent=1`·`sort_keys`·`ensure_ascii=False`), 행·가림, 같은 길이 비밀 값 순서, 계획·메모 문장이 `install.sh`와 같음 |

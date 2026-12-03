@@ -53,7 +53,9 @@ jobs:
     # stages, the C05 read-back and the direct vault calls use `oaos-company vault`, and the
     # migration script delegates to `oaos-company migrate project-to-company`.
     # docs/spec/company-service.md: the C09/C10 stages install `oaos-company serve` units and the
-    # C09/C10 smoke serve the console from the binary. A call-logging wrapper proves the binary
+    # C09/C10 smoke serve the console from the binary. docs/spec/company-stages.md: every suite
+    # exports OAOS_COMPANY_BIN, so install.sh, company-verify.sh and migrate.sh run the
+    # `oaos-company install|verify|migrate schema` port. A call-logging wrapper proves the binary
     # path ran; company-service-diff.sh sends the same requests to both consoles.
     runs-on: ubuntu-24.04
     defaults:
@@ -100,6 +102,13 @@ jobs:
           OAOS_COMPANY_BIN=$PWD/target/release/oaos-company \
             pg_virtualenv bash -e -o pipefail bootstrap/tests/company-service-diff.sh
 
+      - name: Differential test — Company installer and read-back, Shell vs oaos-company (same scenario, fresh databases)
+        # docs/spec/company-stages.md §10: stdout, stderr, exit codes, state, evidence JSON and the
+        # external calls of 40 steps, then evidence.py vs `oaos-company evidence` byte for byte.
+        run: |
+          OAOS_COMPANY_BIN=$PWD/target/release/oaos-company \
+            pg_virtualenv bash -e -o pipefail bootstrap/tests/company-stages-diff.sh
+
       - name: Governance API and oaos-governance plugin (ADR 0001 R1/R2, binary only)
         # docs/spec/company-service.md §11: migrations 025/026, the C18 read-back SQL, token
         # commands, the unix-socket API (deny/pending/allow/expiry/single use/different
@@ -120,6 +129,18 @@ jobs:
                       'company-governance-smoke governance revoke' \
                       'company-governance-smoke governance list'; do
             grep -q "^$call " "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
+          done
+          # R3-d: install.sh, company-verify.sh and migrate.sh delegated to the binary.
+          for suite in company-smoke company-c02-smoke company-adapters-smoke company-c03-smoke \
+                       company-c04-smoke company-c05-smoke company-c06-smoke company-c07-smoke \
+                       company-c08-smoke company-c09-smoke company-c10-smoke company-c16-smoke \
+                       company-c17-smoke company-governance-smoke; do
+            for call in 'install --stage' 'verify --phase'; do
+              grep -q "^$suite $call " "$log" || { echo "no '$suite $call' call through oaos-company"; exit 1; }
+            done
+          done
+          for suite in company-smoke company-c03-smoke company-c16-smoke company-c17-smoke; do
+            grep -q "^$suite migrate schema" "$log" || { echo "no '$suite migrate schema' call through oaos-company"; exit 1; }
           done
           for call in 'company-c09-smoke serve --stage c09' 'company-c10-smoke serve' \
                       'company-governance-smoke serve'; do
