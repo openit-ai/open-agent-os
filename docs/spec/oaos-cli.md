@@ -13,7 +13,7 @@
 |---|---|---|---|---|
 | C-01 | 경로는 `~/.oaos-install/state.json`(`OAOS_STATE_FILE`로 변경 가능). Company는 `~/.oaos-install/company-state.json` | `common.sh:5`, `company-verify.sh:36` | 구현 | 시험(`platform-smoke.sh:323-345`) |
 | C-02 | 형식: `{edition, updated_at, editions:{<edition>:{updated_at, stages}}, stages}`. 최상위 `stages`는 마지막에 쓴 에디션의 사본이다. 읽을 때는 `edition`이 자기 것일 때만 최상위 `stages`를 쓰고, 아니면 `editions[<edition>].stages`를 쓴다. 쓸 때는 최상위 사본을 먼저 이전 에디션 칸에 접어 넣는다 | `common.sh:60-98, 146-154` | 구현 | 시험(`platform-smoke.sh:339`) |
-| C-03 | 단계 값: `pending`·`done`·`applied`·`verified`·`SKIP`·`blocked`·`failed`. `stage_done`은 `c01`~`c17`이면 `verified`, 나머지는 `done`일 때만 참이다 | `common.sh:100-105, 130` | 구현 | 시험(`platform-smoke.sh:323-331`) |
+| C-03 | 단계 값: `pending`·`done`·`applied`·`verified`·`SKIP`·`blocked`·`failed`. `stage_done`은 `c01`~`c18`이면 `verified`, 나머지는 `done`일 때만 참이다 | `common.sh:100-105, 130` | 구현 | 시험(`platform-smoke.sh:323-331`) |
 | C-04 | 쓰기 검증: 에디션 이름 `[a-z]+`, 선언된 단계(`OAOS_STAGES`)만 허용, 드라이런 중 쓰기 금지, Personal 필수 단계는 `SKIP` 금지, `SKIP`에는 사유가 필요하다 | `common.sh:123-137` | 구현 | 시험(`platform-smoke.sh:329-330`) |
 | C-05 | 원자적 쓰기: 같은 디렉터리에 임시 파일 → 600(W는 ACL) → 내용 작성 → `mv`. W는 이동 뒤 보호를 다시 읽는다 | `common.sh:138-188` | 구현 | 간접. `oaos state mark`는 임시 파일·fsync·rename으로 쓰고 실패하면 임시 파일만 지운다(단위 시험은 정상 경로) |
 | C-06 | 병합 로직을 `jq` 판과 Python 판 두 벌로 구현한다. `jq`가 있으면 `jq`를 쓴다 | `common.sh:145-183` | 구현(+`oaos state`, 2026-12-01) | 시험(`state-diff.sh`: `jq`·Python·`oaos` 세 판을 같은 무작위 기록 640건으로 대조, CI) |
@@ -193,7 +193,7 @@
 
 ## 14. R2 3단계 진행 (2026-12-02)
 
-- `oaos redact`(표준입력 → 표준출력)·`oaos scan-secrets [--ignore-comments] [--exclude DIR]... [--list] PATH|-`(개수만 출력, 값은 출력하지 않음, 종료 0 없음·1 발견·3 읽기 불가). 패턴 목록은 `crates/oaos/src/secrets.rs` 한 곳에만 있다(C-11·C-12 통합).
+- `oaos redact`(표준입력 → 표준출력)·`oaos scan-secrets [--ignore-comments] [--exclude DIR]... [--list] PATH|-`(개수만 출력, 값은 출력하지 않음, 종료 0 없음·1 발견·3 읽기 불가). 패턴 목록은 `crates/oaos-shared/src/secrets.rs` 한 곳에만 있다(C-11·C-12 통합).
 - 규칙: 마스킹은 넓게(`key=` 뒤 값은 길이와 관계없이), 탐지는 8글자 이상. 공급자 토큰 접두는 단어 경계가 있어야 한다(이전 sed는 `task-list`의 `sk-`도 가렸다). `${NAME}` 참조는 값이 아니므로 그대로 두고, `${NAME:-기본값}`의 기본값만 가린다.
 - 사용처: `common.sh` `redact`(검증된 바이너리가 이 셸에서 이미 확인됐을 때만, 줄마다 다시 확인하지 않음 — `oaos_bin_for`), 두 verifier의 하네스·비밀값 위생·config 검사(`oaos_secret_scan`). 바이너리가 없으면 기존 sed·grep·Python을 쓴다. 위키 pre-commit 훅은 저장소 밖에서 돌므로 자체 패턴을 유지한다.
 - 하네스 검사가 `sk-`·`ghp_`·Telegram만 보던 공백이 사라졌다(통합 목록 전체를 본다). 하네스 템플릿·cookbook·faq에서 오탐 0건 확인.

@@ -11,8 +11,8 @@ use std::fmt::Write as _;
 pub mod install;
 pub mod platform;
 pub mod probe;
-pub mod secrets;
-pub mod state;
+pub use oaos_shared::secrets;
+pub use oaos_shared::state;
 pub mod verify;
 
 pub const NAME: &str = env!("CARGO_PKG_NAME");

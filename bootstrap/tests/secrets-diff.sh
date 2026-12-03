@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Differential test for the single secret-pattern list (docs/spec/oaos-cli.md C-11, C-12):
-# `oaos redact` / `oaos scan-secrets` (crates/oaos/src/secrets.rs) against the Shell sed
+# `oaos redact` / `oaos scan-secrets` (crates/oaos-shared/src/secrets.rs) against the Shell sed
 # fallback (redact_shell) and the verifiers' Python scan, on generated lines.
 # Needs OAOS_BIN (a built oaos). Prints only counts; never prints a secret-like sample.
 set -Eeuo pipefail

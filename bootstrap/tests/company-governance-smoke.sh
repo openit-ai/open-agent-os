@@ -537,3 +537,134 @@ printf '\n' >> "$temp_root/tampered/__init__.py"
 code=0; bash "$temp_root/tampered/install.sh" "$temp_root/hermes-home" > /dev/null 2>&1 || code=$?
 [[ $code == 1 && ! -e $temp_root/hermes-home/plugins/oaos-governance ]] || fail 'tampered source refused before copying'
 printf 'PASS: pinned-hash plugin install, read-back and tamper refusal\n'
+
+# --- 8. C18 stage and read-back (docs/spec/company-stages.md) --------------------------------
+# install.sh --stage c18 and company-verify.sh --phase c18 on this database and service, with
+# the E host commands mocked as in the other phase smokes. Each implementation runs the same
+# rounds: gates, apply, read-back MANUAL without a token and without a used token, PASS after
+# one real API call, then FAIL and a failed apply when the socket is gone.
+cat > "$temp_root/bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+if [[ ${1:-} == --user ]]; then
+  case ${2:-} in
+    show-environment|daemon-reload|enable|list-unit-files) exit 0 ;;
+    restart) printf 'restart %s\n' "${3:-}" >> "$C18_CALLS"; exit 0 ;;
+    is-enabled) printf 'enabled\n'; exit 0 ;;
+    is-active) printf 'active\n'; exit 0 ;;
+  esac
+  exit 1
+fi
+case ${1:-} in
+  is-enabled) printf 'enabled\n' ;;
+  is-active) printf 'active\n' ;;
+  *) exit 1 ;;
+esac
+MOCK
+for tool in loginctl nginx openssl; do printf '#!/usr/bin/env bash\nexit 0\n' > "$temp_root/bin/$tool"; done
+cat > "$temp_root/bin/ss" <<'MOCK'
+#!/usr/bin/env bash
+printf 'State Recv-Q Send-Q Local Address:Port Peer Address:Port\nLISTEN 0 5 127.0.0.1:8765 0.0.0.0:*\n'
+MOCK
+cat > "$temp_root/bin/getent" <<'MOCK'
+#!/usr/bin/env bash
+if [[ ${1:-} == passwd ]]; then printf '%s:x:1000:1000::%s:/bin/bash\n' "$2" "$HOME"; else /usr/bin/getent "$@"; fi
+MOCK
+chmod 700 "$temp_root/bin/"*
+export C18_CALLS="$temp_root/c18-calls"
+mkdir -p "$temp_root/c18/backup" "$temp_root/c18/key-backup" "$temp_root/c18/rollback" \
+  "$HOME/.oaos-install" "$HOME/.config/systemd/user" "$HOME/.local/lib/oaos-company"
+chmod 700 "$temp_root/c18/backup" "$temp_root/c18/key-backup" "$temp_root/c18/rollback"
+printf 'server { listen 443 ssl; }\n' > "$temp_root/c18/vhost.conf"
+export OAOS_COMPANY_USER OAOS_COMPANY_E_ID=E-c18-test OAOS_COMPANY_HTTPS_ORIGIN=https://e.example.test
+OAOS_COMPANY_USER=$(id -un)
+export OAOS_COMPANY_BACKUP_DIR="$temp_root/c18/backup" OAOS_COMPANY_KEY_BACKUP_DIR="$temp_root/c18/key-backup"
+export OAOS_COMPANY_ROLLBACK_DIR="$temp_root/c18/rollback" OAOS_COMPANY_NGINX_VHOST="$temp_root/c18/vhost.conf"
+printf 'OAOS_COMPANY_USER=%s\nOAOS_COMPANY_E_ID=%s\nPGDATABASE=%s\nPGHOST=%s\nPGUSER=%s\nOAOS_COMPANY_HTTPS_ORIGIN=%s\nOAOS_COMPANY_NGINX_VHOST=%s\nOAOS_COMPANY_BACKUP_DIR=%s\nOAOS_COMPANY_KEY_BACKUP_DIR=%s\nOAOS_COMPANY_ROLLBACK_DIR=%s\n' \
+  "$OAOS_COMPANY_USER" "$OAOS_COMPANY_E_ID" "$PGDATABASE" "$PGHOST" "${PGUSER:-}" \
+  "$OAOS_COMPANY_HTTPS_ORIGIN" "$OAOS_COMPANY_NGINX_VHOST" "$OAOS_COMPANY_BACKUP_DIR" \
+  "$OAOS_COMPANY_KEY_BACKUP_DIR" "$OAOS_COMPANY_ROLLBACK_DIR" > "$HOME/.config/oaos-company/deployment.conf"
+chmod 600 "$HOME/.config/oaos-company/deployment.conf"
+state_file="$HOME/.oaos-install/company-state.json"
+c18_state() {
+  python3 - "$state_file" "$@" <<'PY'
+import json, sys
+path, verified = sys.argv[1], sys.argv[2:]
+json.dump({'edition': 'company', 'stages': {s: {'status': 'verified'} for s in verified}},
+          open(path, 'w', encoding='utf-8'))
+PY
+}
+c18_status() {
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stages"].get("c18", {}).get("status", "pending"))' "$state_file"
+}
+unit_file="$HOME/.config/systemd/user/oaos-company.service"
+c18_unit() {
+  printf '[Service]\nEnvironmentFile=%s\nExecStart=%s serve\n' "$env_file" \
+    "$HOME/.local/lib/oaos-company/oaos-company" > "$unit_file"
+  install -m 700 "$bin" "$HOME/.local/lib/oaos-company/oaos-company"
+}
+c18_revoke_all() {
+  local profile
+  for profile in $(super_psql -c "SELECT DISTINCT profile FROM company.governance_tokens WHERE state = 'active' ORDER BY 1"); do
+    "$bin" governance revoke "$env_file" --profile "$profile" >/dev/null || fail "revoke $profile"
+  done
+}
+c18_round() {
+  local impl=$1 code out token
+  local -a run=(env)
+  if [[ $impl == sh ]]; then run+=(OAOS_COMPANY_SHELL=1); else run+=(OAOS_COMPANY_BIN="$bin"); fi
+  start_app
+  rm -f "$unit_file" "$HOME/.local/lib/oaos-company/oaos-company" "$C18_CALLS"
+  c18_state c01 c02 c03
+  code=0; "${run[@]}" bash "$repo_root/editions/company/install.sh" --stage c18 > "$temp_root/c18-gate" 2>&1 || code=$?
+  [[ $code == 3 ]] && grep -Fq 'C07 and C10 must be verified on E.' "$temp_root/c18-gate" ||
+    { cat "$temp_root/c18-gate" >&2; fail "$impl: C18 dependency gate"; }
+  [[ $(c18_status) == blocked ]] || fail "$impl: blocked checkpoint"
+  c18_state c01 c02 c03 c07 c10
+  code=0; "${run[@]}" bash "$repo_root/editions/company/install.sh" --stage c18 > "$temp_root/c18-nobin" 2>&1 || code=$?
+  [[ $code == 3 ]] && grep -Fq 'must run a verified oaos-company serve' "$temp_root/c18-nobin" ||
+    { cat "$temp_root/c18-nobin" >&2; fail "$impl: console binary gate"; }
+  c18_unit
+  "${run[@]}" bash "$repo_root/editions/company/install.sh" --stage c18 > "$temp_root/c18-apply" 2>&1 ||
+    { cat "$temp_root/c18-apply" >&2; fail "$impl: C18 apply"; }
+  grep -Fq 'oaos-company governance issue' "$temp_root/c18-apply" &&
+    grep -Fq 'C18 migration checksum confirmed' "$temp_root/c18-apply" || fail "$impl: C18 guidance"
+  [[ $(c18_status) == applied && ! -e $C18_CALLS ]] || fail "$impl: applied without a restart"
+  # MANUAL until a profile token exists and has answered a real request.
+  c18_revoke_all
+  code=0; "${run[@]}" bash "$repo_root/bootstrap/verify/company-verify.sh" --phase c18 --read-back > "$temp_root/c18-v1" 2>&1 || code=$?
+  [[ $code == 2 ]] && grep -Eq '^Profile token issued +MANUAL$' "$temp_root/c18-v1" &&
+    grep -Fq 'Summary: PASS=6 FAIL=0 MANUAL=1 SKIP=0' "$temp_root/c18-v1" ||
+    { cat "$temp_root/c18-v1" >&2; fail "$impl: MANUAL without a profile token"; }
+  "$bin" governance issue "$env_file" --profile p-c18 --member project-member-1 \
+    --out "$temp_root/tokens/c18-$impl.token" >/dev/null || fail 'issue C18 token'
+  code=0; "${run[@]}" bash "$repo_root/bootstrap/verify/company-verify.sh" --phase c18 --read-back > "$temp_root/c18-v2" 2>&1 || code=$?
+  [[ $code == 2 ]] && grep -Eq '^Real assistant approval run +MANUAL$' "$temp_root/c18-v2" ||
+    { cat "$temp_root/c18-v2" >&2; fail "$impl: MANUAL before the token is used"; }
+  [[ $(c18_status) == applied ]] || fail "$impl: MANUAL must not verify"
+  out=$(api POST authorize "$temp_root/tokens/c18-$impl.token" project-member-1 p-c18 \
+    "{\"action\":\"tool.file.read_file\",\"digest\":\"$(printf 'c%.0s' $(seq 64))\"}")
+  [[ $(field "$out" decision) == allow ]] || fail "$impl: C18 token answers: $out"
+  "${run[@]}" bash "$repo_root/bootstrap/verify/company-verify.sh" --phase c18 --read-back > "$temp_root/c18-v3" 2>&1 ||
+    { cat "$temp_root/c18-v3" >&2; fail "$impl: C18 read-back"; }
+  grep -Fq 'Summary: PASS=8 FAIL=0 MANUAL=0 SKIP=0' "$temp_root/c18-v3" && [[ $(c18_status) == verified ]] ||
+    fail "$impl: verified checkpoint"
+  token=$(< "$temp_root/tokens/c18-$impl.token")
+  ! grep -Fq -- "$token" "$temp_root/c18-apply" "$temp_root/c18-v1" "$temp_root/c18-v2" "$temp_root/c18-v3" ||
+    fail "$impl: token printed"
+  # Socket gone: the read-back fails, and the stage restarts the unit and then fails.
+  stop_app
+  rm -f "$socket"
+  code=0; "${run[@]}" bash "$repo_root/bootstrap/verify/company-verify.sh" --phase c18 --read-back > "$temp_root/c18-v4" 2>&1 || code=$?
+  [[ $code == 1 ]] && grep -Eq '^Unix socket 0600 and health +FAIL$' "$temp_root/c18-v4" &&
+    grep -Eq '^No TCP governance route +FAIL$' "$temp_root/c18-v4" ||
+    { cat "$temp_root/c18-v4" >&2; fail "$impl: read-back without the socket"; }
+  code=0; "${run[@]}" bash "$repo_root/editions/company/install.sh" --stage c18 > "$temp_root/c18-nosock" 2>&1 || code=$?
+  [[ $code == 1 ]] && grep -Fq 'governance socket is missing' "$temp_root/c18-nosock" &&
+    grep -Fxq 'restart oaos-company.service' "$C18_CALLS" ||
+    { cat "$temp_root/c18-nosock" >&2; fail "$impl: apply without the socket"; }
+  [[ $(c18_status) == failed ]] || fail "$impl: failed checkpoint"
+  [[ -n $(find "$HOME/.oaos-install/evidence" -name 'company-c18-*.json') ]] || fail "$impl: C18 evidence JSON"
+  printf 'PASS: C18 stage and read-back (%s): gates, apply, MANUAL token/use, PASS, socket failure\n' "$impl"
+}
+c18_impls=(sh)
+for impl in "${c18_impls[@]}"; do c18_round "$impl"; done

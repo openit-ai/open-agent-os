@@ -785,6 +785,7 @@ version = "0.1.0"
 dependencies = [
  "lettre",
  "oaos-env",
+ "oaos-shared",
  "regex",
  "rustix",
  "rustls",
@@ -838,6 +839,14 @@ dependencies = [
  "sha2",
  "tiny_http",
  "ureq",
+]
+
+[[package]]
+name = "oaos-shared"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

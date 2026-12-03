@@ -146,7 +146,7 @@ code=0
 bash "$install" --stage c02 --dry-run > "$temp_root/dry" || code=$?
 [[ $code == 0 && ! -e $temp_root/calls ]] || fail 'dry-run made changes'
 code=0
-bash "$install" --stage c18 --dry-run >/dev/null 2>&1 || code=$?
+bash "$install" --stage c19 --dry-run >/dev/null 2>&1 || code=$?
 [[ $code == 1 ]] || fail 'invalid stage accepted'
 code=0
 bash "$install" --stage c02 --stage c02 >/dev/null 2>&1 || code=$?

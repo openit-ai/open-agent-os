@@ -103,7 +103,7 @@ jobs:
       # ADR 0003 §4 license boundary: no Apache-2.0 crate depends on the BUSL-1.1 crate.
       - name: Apache crates do not depend on oaos-company
         run: |
-          for crate in oaos oaos-env oaos-portal; do
+          for crate in oaos oaos-env oaos-portal oaos-shared; do
             ! cargo tree --locked -p "$crate" -e normal,build --prefix none | grep -q '^oaos-company ' ||
               { echo "$crate depends on oaos-company"; exit 1; }
           done

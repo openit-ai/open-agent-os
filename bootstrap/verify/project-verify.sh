@@ -185,7 +185,7 @@ else record 'Harness files' PASS 'SOUL, USER, MEMORY exist; no token-like values
 if [[ ! -e $home/.oaos && ! -e $home/.oaos-install ]]; then
   record 'Secret hygiene' SKIP 'Scan targets absent; nothing to scan'
 else
-  # One pattern list: oaos scan-secrets (crates/oaos/src/secrets.rs); Python only without the binary.
+  # One pattern list: oaos scan-secrets (crates/oaos-shared/src/secrets.rs); Python only without the binary.
   if ! hits=$(oaos_secret_scan --exclude backups --exclude cache "$(oaos_native_path "$home/.oaos")" "$(oaos_native_path "$home/.oaos-install")"); then
   hits=$(python3 - "$home/.oaos" "$home/.oaos-install" <<'PY'
 import pathlib, re, sys
