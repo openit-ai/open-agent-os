@@ -3,6 +3,9 @@
 # Company edition: see LICENSE-COMPANY at the repository root.
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path: install.sh,
+# company-verify.sh and migrate.sh delegate to `oaos-company` (docs/spec/company-stages.md §9).
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN; fi
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }

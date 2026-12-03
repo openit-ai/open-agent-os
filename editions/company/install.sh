@@ -4,6 +4,11 @@
 set -Eeuo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# The Rust tool (`oaos-company install`, docs/spec/company-stages.md §9) runs the same steps when a
+# verified binary lists the command; this Shell stays as the fallback (R4 removes it).
+# shellcheck source=editions/company/lib/delegate.sh
+. "$repo_root/editions/company/lib/delegate.sh"
+company_delegate 'install --stage' 'install' ${1+"$@"}
 # Company runs log to ~/.oaos/logs/company-<date>.log, not the shared install log.
 export OAOS_LOG_NAME=${OAOS_LOG_NAME:-company}
 # shellcheck source=bootstrap/lib/common.sh

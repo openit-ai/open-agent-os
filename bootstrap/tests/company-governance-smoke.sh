@@ -666,5 +666,5 @@ c18_round() {
   [[ -n $(find "$HOME/.oaos-install/evidence" -name 'company-c18-*.json') ]] || fail "$impl: C18 evidence JSON"
   printf 'PASS: C18 stage and read-back (%s): gates, apply, MANUAL token/use, PASS, socket failure\n' "$impl"
 }
-c18_impls=(sh)
+c18_impls=(sh bin)
 for impl in "${c18_impls[@]}"; do c18_round "$impl"; done
