@@ -6,15 +6,28 @@
 #
 # OAOS_PORTAL_IMPL=python (default) runs editions/project/portal/server.py;
 # OAOS_PORTAL_IMPL=rust runs the binary at OAOS_PORTAL_RUST_BIN (crates/oaos-portal).
+# The install stage always installs the Python fallback first (no verified oaos-portal binary in
+# test mode); SMOKE_OAOS_PORTAL_BIN=<built oaos-portal> then upgrades that install to the binary
+# (OAOS_PORTAL_BIN, through a call-logging wrapper) and checks the switch.
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 pids=()
-cleanup() { local pid; for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done; rm -rf -- "$temp_root"; }
+cleanup() {
+  local pid
+  for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
+  if [[ -f $temp_root/service.pids ]]; then
+    while IFS= read -r pid; do kill "$pid" 2>/dev/null || true; done < "$temp_root/service.pids"
+  fi
+  rm -rf -- "$temp_root"
+}
 trap cleanup EXIT
 for name in ${!OAOS_@} ${!MATTERMOST_@} ${!OUTLINE_@}; do unset "$name"; done
 # SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
 if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
+if [[ -n ${SMOKE_OAOS_PORTAL_BIN:-} && ! -x $SMOKE_OAOS_PORTAL_BIN ]]; then
+  printf 'FAIL: SMOKE_OAOS_PORTAL_BIN is not an executable\n' >&2; exit 1
+fi
 unset HERMES_HOME
 server="$repo_root/editions/project/portal/server.py"
 render="$repo_root/editions/project/portal/render-site.py"
@@ -390,25 +403,49 @@ case "\$*" in
   *EnableEmailInvitations*) printf 'ServiceSettings.EnableEmailInvitations: false\n' ;;
 esac
 MOCK
+# systemctl records each call; `--user start|restart oaos-portal.service` runs the unit's
+# ExecStart with its Environment lines (%h = HOME) as the user manager would, plus the mock
+# service URLs, and records the command line it started.
 cat > "$stage_bin/systemctl" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$OAOS_FAKE_SYSTEMCTL_LOG"
+[[ ${1:-} == --user && ( ${2:-} == start || ${2:-} == restart ) && ${3:-} == oaos-portal.service ]] || exit 0
+running=''
+[[ -s $OAOS_FAKE_SERVICE_PIDS ]] && running=$(tail -n 1 "$OAOS_FAKE_SERVICE_PIDS")
+if [[ -n $running ]] && kill -0 "$running" 2>/dev/null; then
+  [[ $2 == start ]] && exit 0
+  kill "$running"
+  for _ in $(seq 1 50); do kill -0 "$running" 2>/dev/null || break; sleep 0.1; done
+fi
+unit=$HOME/.config/systemd/user/oaos-portal.service
+[[ $(grep -c '^ExecStart=' "$unit") == 1 ]] || exit 1
+command_line=$(sed -n 's/^ExecStart=//p' "$unit")
+command_line=${command_line//%h/$HOME}
+envs=()
+while IFS= read -r line; do envs+=("${line//%h/$HOME}"); done < <(sed -n 's/^Environment=//p' "$unit")
+read -r -a argv <<< "$command_line"
+printf '%s\n' "$command_line" >> "$OAOS_FAKE_EXEC_LOG"
+# shellcheck disable=SC2086 # OAOS_FAKE_SERVICE_ENV is a list of NAME=value words
+env -i HOME="$HOME" "${envs[@]}" $OAOS_FAKE_SERVICE_ENV "${argv[@]}" < /dev/null >> "$OAOS_FAKE_SERVICE_LOG" 2>&1 &
+printf '%s\n' "$!" >> "$OAOS_FAKE_SERVICE_PIDS"
 MOCK
 printf '#!/usr/bin/env bash\nexit 0\n' > "$stage_bin/hermes"
 chmod 700 "$stage_bin"/*
 stage_port=$(free_port)
+# run_stage [NAME=value...]: the portal stage with the mocks (extra environment last).
 run_stage() {
   env HOME="$stage_home" PATH="$stage_bin:$PATH" OAOS_TEST_MODE=1 OAOS_TEST_SYSTEM_ROOT="$sys_root" OAOS_ALLOW_FORK=1 \
     OAOS_TEST_MMCTL="$stage_bin/mmctl" OAOS_TEST_PORTAL_PORT="$stage_port" OAOS_MATTERMOST_API="http://127.0.0.1:$http_port" \
-    OAOS_FAKE_SYSTEMCTL_LOG="$temp_root/systemctl.log" bash "$repo_root/editions/project/install.sh" --stage portal --recheck --skip-verify
+    OAOS_FAKE_SYSTEMCTL_LOG="$temp_root/systemctl.log" OAOS_FAKE_EXEC_LOG="$temp_root/exec.log" \
+    OAOS_FAKE_SERVICE_PIDS="$temp_root/service.pids" OAOS_FAKE_SERVICE_LOG="$temp_root/stage-server.err" \
+    OAOS_FAKE_SERVICE_ENV="OAOS_TEST_MODE=1 OAOS_MATTERMOST_API=http://127.0.0.1:$http_port OAOS_OUTLINE_API=http://127.0.0.1:$http_port OAOS_PORTAL_SMTP_PORT=$smtp_port OAOS_PORTAL_SMTP_PLAIN=1 OAOS_PORTAL_SYNC_SECONDS=3600" \
+    "$@" bash "$repo_root/editions/project/install.sh" --stage portal --recheck --skip-verify
 }
+stage_health() { curl -fsS --max-time 5 "http://127.0.0.1:$stage_port/api/portal/health" 2>/dev/null; }
 code=0
 run_stage > "$temp_root/stage1.out" 2>&1 || code=$?
 [[ $code == 3 ]] && grep -Fq -- '--stage ingress --recheck' "$temp_root/stage1.out" || fail 'portal stage did not ask for the ingress rerun on an old vhost'
 printf '# OAOS Project managed vhost\nlocation /api/portal/ {}\n' > "$sys_root/etc/nginx/sites-available/oaos-portal.conf"
-# The test starts the service itself (systemctl is mocked) on the stage port.
-env "${portal_env[@]}" HOME="$stage_home" HERMES_HOME="$stage_home/.hermes" OAOS_PORTAL_PORT="$stage_port" "${portal_cmd[@]}" 2>"$temp_root/stage-server.err" &
-pids+=($!)
 code=0
 run_stage > "$temp_root/stage2.out" 2>&1 || code=$?
 [[ $code == 0 ]] || fail "portal stage exit $code"
@@ -419,9 +456,18 @@ grep -Fqx "OAOS_PORTAL_TEAM_ID=$team" "$env_file" || fail 'team ID not stored'
 [[ $(stat -c '%a' "$env_file") == 600 ]] || fail 'Hermes .env mode after the portal stage'
 grep -Fq 'e-mail invitations are off' "$temp_root/stage2.out" || fail 'Mattermost invitation setting not reported'
 unit="$stage_home/.config/systemd/user/oaos-portal.service"
+portal_bin_dir="$stage_home/oaos/portal/bin"
 grep -Fq "Environment=OAOS_PORTAL_PORT=$stage_port" "$unit" && grep -Fq 'Environment=OAOS_PORTAL_PUBLIC_URL=https://portal.example.com' "$unit" || fail 'user unit not rendered'
-cmp -s "$server" "$stage_home/oaos/portal/bin/oaos-portal.py" || fail 'service copy not installed'
+# Python fallback: no verified oaos-portal binary in test mode (no download), said in the output.
+grep -Fq 'no verified oaos-portal binary for this platform or release' "$temp_root/stage2.out" || fail 'the Python fallback was not reported'
+[[ $(grep -c '^ExecStart=' "$unit") == 1 ]] && grep -Fqx 'ExecStart=/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py' "$unit" || fail 'fallback ExecStart is not the Python service copy'
+cmp -s "$server" "$portal_bin_dir/oaos-portal.py" || fail 'service copy not installed'
+[[ $(stat -c '%a' "$portal_bin_dir") == 700 && $(stat -c '%a' "$portal_bin_dir/oaos-portal.py") == 700 && $(stat -c '%a' "$unit") == 644 ]] || fail 'portal program or unit mode'
+[[ ! -e $portal_bin_dir/oaos-portal ]] || fail 'a portal binary was installed without a verified one'
+[[ $(stat -c '%a' "$stage_home/oaos/portal/portal.db") == 600 ]] || fail 'portal.db mode after --init'
 grep -Fq -- '--user enable oaos-portal.service' "$temp_root/systemctl.log" && grep -Fq -- '--user restart oaos-portal.service' "$temp_root/systemctl.log" || fail 'unit not enabled and restarted'
+[[ $(tail -n 1 "$temp_root/exec.log") == "/usr/bin/python3 -I $portal_bin_dir/oaos-portal.py" ]] || fail 'the unit did not start the Python service copy'
+stage_health > /dev/null || fail 'the started Python service does not answer'
 [[ -f $stage_home/oaos/portal/site.md ]] || fail 'starter site.md not created'
 printf '# 운영자 문구\n\n문의: ops@example.com\n' > "$stage_home/oaos/portal/site.md"
 : > "$temp_root/systemctl.log"
@@ -433,10 +479,89 @@ printf '<html>hand-made</html>\n' > "$sys_root/var/www/oaos-portal/index.html"
 run_stage > "$temp_root/stage4.out" 2>&1 || fail 'portal stage with an operator page'
 grep -Fqx '<html>hand-made</html>' "$sys_root/var/www/oaos-portal/index.html" || fail 'an unmanaged page was replaced'
 grep -Fq "$mm_token" "$temp_root"/stage*.out && fail 'bot token printed by the portal stage'
+printf 'PASS: portal stage — ingress prerequisite, secret/admins/team in the Hermes .env, Python fallback unit (reported, started, answers), site.md kept, unmanaged page kept\n'
+
+# Upgrade of that Python install to the oaos-portal binary: the unit switches, the stale copy
+# goes, portal.db and site.md stay, and the binary is what --init and the unit run.
+if [[ -n ${SMOKE_OAOS_PORTAL_BIN:-} ]]; then
+  portal_wrapper="$temp_root/oaos-portal-logged"
+  cat > "$portal_wrapper" <<SH
+#!/usr/bin/env bash
+printf '[%s]\n' "\$*" >> '$temp_root/portal-calls.log'
+exec '$SMOKE_OAOS_PORTAL_BIN' "\$@"
+SH
+  chmod 700 "$portal_wrapper"
+  stage_db="$stage_home/oaos/portal/portal.db"
+  python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", ("smoke-upgrade", "kept")); db.commit()' "$stage_db"
+  site_sum=$(sha256sum < "$stage_home/oaos/portal/site.md")
+  db_inode=$(stat -c '%i' "$stage_db")
+  python_pid=$(tail -n 1 "$temp_root/service.pids")
+  : > "$temp_root/systemctl.log"
+  code=0
+  run_stage OAOS_PORTAL_BIN="$portal_wrapper" > "$temp_root/stage5.out" 2>&1 || code=$?
+  [[ $code == 0 ]] || fail "portal stage upgrade to the binary exit $code"
+  grep -Fq 'Portal program: the oaos-portal binary named by OAOS_PORTAL_BIN.' "$temp_root/stage5.out" || fail 'the binary was not reported'
+  grep -Fq 'using the Python server.py' "$temp_root/stage5.out" && fail 'the upgrade fell back to Python'
+  [[ $(grep -c '^ExecStart=' "$unit") == 1 ]] && grep -Fqx 'ExecStart=%h/oaos/portal/bin/oaos-portal' "$unit" || fail 'upgraded ExecStart is not the binary'
+  grep -Fqx "Environment=OAOS_PORTAL_PORT=$stage_port" "$unit" && grep -Fqx 'Environment=OAOS_PORTAL_HOME=%h/oaos/portal' "$unit" &&
+    grep -Fqx 'UMask=0077' "$unit" && grep -Fqx 'Restart=on-failure' "$unit" && grep -Fqx 'NoNewPrivileges=yes' "$unit" || fail 'upgraded unit lost a managed setting'
+  cmp -s "$portal_wrapper" "$portal_bin_dir/oaos-portal" || fail 'the binary was not installed'
+  [[ ! -L $portal_bin_dir/oaos-portal && $(stat -c '%a' "$portal_bin_dir/oaos-portal") == 700 && $(stat -c '%a' "$unit") == 644 ]] || fail 'binary or unit mode'
+  [[ ! -e $portal_bin_dir/oaos-portal.py ]] || fail 'the stale Python service copy was kept'
+  grep -Fq "Removed the previous portal program $portal_bin_dir/oaos-portal.py" "$temp_root/stage5.out" || fail 'removal of the Python copy not reported'
+  grep -Fq -- '--user restart oaos-portal.service' "$temp_root/systemctl.log" || fail 'the switched unit was not restarted'
+  [[ $(tail -n 1 "$temp_root/exec.log") == "$portal_bin_dir/oaos-portal" ]] || fail 'the unit did not start the binary'
+  grep -Fqx '[--init]' "$temp_root/portal-calls.log" && grep -Fqx '[]' "$temp_root/portal-calls.log" || fail 'the binary did not run --init and the service (call log)'
+  kill -0 "$python_pid" 2>/dev/null && fail 'the Python service still runs after the switch'
+  stage_health > /dev/null || fail 'the started binary does not answer'
+  [[ $(sha256sum < "$stage_home/oaos/portal/site.md") == "$site_sum" ]] || fail 'the upgrade changed site.md'
+  [[ $(stat -c '%i' "$stage_db") == "$db_inode" && $(stat -c '%a' "$stage_db") == 600 ]] || fail 'the upgrade replaced portal.db or its mode'
+  [[ $(python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT value FROM meta WHERE key = ?", ("smoke-upgrade",)).fetchone()[0])' "$stage_db") == kept ]] || fail 'the upgrade lost portal.db rows'
+  : > "$temp_root/systemctl.log"
+  run_stage OAOS_PORTAL_BIN="$portal_wrapper" > "$temp_root/stage6.out" 2>&1 || fail 'portal stage rerun on the binary'
+  grep -Fq -- '--user restart' "$temp_root/systemctl.log" && fail 'unchanged binary unit restarted'
+  grep -Fq "$mm_token" "$temp_root"/stage*.out && fail 'bot token printed by the portal stage'
+  # Release download (test mode allows http://127.0.0.1 with OAOS_BIN_BASE_URL): a served file
+  # that does not match the lock is deleted and never installed (back to the Python fallback);
+  # the matching one is cached, installed and started.
+  case $(uname -m) in x86_64|amd64) portal_asset=oaos-portal-x86_64-unknown-linux-musl ;; *) portal_asset=oaos-portal-aarch64-unknown-linux-musl ;; esac
+  release_dir="$temp_root/release"
+  mkdir -p "$release_dir"
+  printf '# version vsmoke\n%s  %s\n' "$(sha256sum < "$SMOKE_OAOS_PORTAL_BIN" | cut -c1-64)" "$portal_asset" > "$temp_root/oaos-bin.lock"
+  { cat "$SMOKE_OAOS_PORTAL_BIN"; printf 'tampered'; } > "$release_dir/$portal_asset"
+  release_port=$(free_port)
+  (cd "$release_dir" && exec python3 -m http.server --bind 127.0.0.1 "$release_port") > "$temp_root/release-http.log" 2>&1 &
+  pids+=($!)
+  for _ in $(seq 1 50); do curl -fsS -o /dev/null "http://127.0.0.1:$release_port/" 2>/dev/null && break; sleep 0.1; done
+  release=(OAOS_BIN_LOCK="$temp_root/oaos-bin.lock" OAOS_BIN_CACHE="$temp_root/bin-cache" OAOS_BIN_BASE_URL="http://127.0.0.1:$release_port")
+  : > "$temp_root/systemctl.log"
+  run_stage "${release[@]}" > "$temp_root/stage7.out" 2>&1 || fail 'portal stage with a tampered release download'
+  grep -Fq 'the oaos-portal binary failed verification' "$temp_root/stage7.out" || fail 'a tampered download was not reported'
+  grep -Fq "GET /$portal_asset" "$temp_root/release-http.log" || fail 'the release asset was not requested'
+  [[ ! -e $temp_root/bin-cache/vsmoke/$portal_asset ]] || fail 'a download that does not match the lock was kept'
+  [[ ! -e $portal_bin_dir/oaos-portal ]] && cmp -s "$server" "$portal_bin_dir/oaos-portal.py" &&
+    grep -Fqx 'ExecStart=/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py' "$unit" || fail 'a tampered download was installed'
+  stage_health > /dev/null || fail 'the Python fallback does not answer after a tampered download'
+  cp "$SMOKE_OAOS_PORTAL_BIN" "$release_dir/$portal_asset"
+  : > "$temp_root/systemctl.log"
+  run_stage "${release[@]}" > "$temp_root/stage8.out" 2>&1 || fail 'portal stage with the release download'
+  grep -Fq 'Portal program: the oaos-portal release binary vsmoke (SHA-256 pinned in bootstrap/oaos-bin.lock).' "$temp_root/stage8.out" || fail 'the release binary was not reported'
+  cmp -s "$SMOKE_OAOS_PORTAL_BIN" "$temp_root/bin-cache/vsmoke/$portal_asset" && [[ $(stat -c '%a' "$temp_root/bin-cache/vsmoke/$portal_asset") == 700 ]] || fail 'the verified download was not cached'
+  cmp -s "$SMOKE_OAOS_PORTAL_BIN" "$portal_bin_dir/oaos-portal" && [[ ! -e $portal_bin_dir/oaos-portal.py ]] &&
+    grep -Fqx 'ExecStart=%h/oaos/portal/bin/oaos-portal' "$unit" || fail 'the verified download was not installed'
+  [[ $(tail -n 1 "$temp_root/exec.log") == "$portal_bin_dir/oaos-portal" ]] && grep -Fq -- '--user restart oaos-portal.service' "$temp_root/systemctl.log" || fail 'the downloaded binary was not started'
+  stage_health > /dev/null || fail 'the downloaded binary does not answer'
+  [[ $(python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT value FROM meta WHERE key = ?", ("smoke-upgrade",)).fetchone()[0])' "$stage_db") == kept ]] || fail 'portal.db rows lost across the switches'
+  [[ $(sha256sum < "$stage_home/oaos/portal/site.md") == "$site_sum" ]] || fail 'site.md changed across the switches'
+  printf 'PASS: portal stage upgrade — Python install switched to the oaos-portal binary (--init and service start in the call log), stale copy removed, portal.db and site.md kept, rerun unchanged; a tampered release download is deleted and never installed, the lock-matching download is cached, installed and started\n'
+else
+  printf 'SKIP: upgrade to the oaos-portal binary (set SMOKE_OAOS_PORTAL_BIN=<built oaos-portal>)\n'
+fi
+
 # P-03 the other implementation reads the same database.
 other=(python3 -I "$server")
 [[ $impl == python && -x ${OAOS_PORTAL_RUST_BIN:-} ]] && other=("$OAOS_PORTAL_RUST_BIN")
 count=$(sql "SELECT COUNT(*) FROM requests")
 env "${portal_env[@]}" "${other[@]}" --sync-once >/dev/null 2>>"$temp_root/sync.err" || fail 'the other implementation could not open the database'
 [[ $(sql "SELECT COUNT(*) FROM requests") == "$count" ]] || fail 'the other implementation changed the request count'
-printf 'PASS: portal stage — ingress prerequisite, secret/admins/team in the Hermes .env, user unit, site.md kept, unmanaged page kept\n'
+printf 'PASS: P-03 the other implementation opens the database and leaves the requests as they are\n'

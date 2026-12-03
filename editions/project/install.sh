@@ -799,7 +799,9 @@ do_team() {
 # --- Portal (ADR 0002): introduction, guide, access requests, Mattermost approval -------------
 
 # ~/oaos/portal (0700) holds the operator text site.md (kept across reruns), the managed service
-# copy bin/oaos-portal.py and portal.db (0600, created by the service).
+# program in bin/ (0700) and portal.db (0600, created by the service). The program is the
+# verified oaos-portal release binary (bin/oaos-portal) when one exists for this platform and
+# release, else the Python fallback (bin/oaos-portal.py, a copy of portal/server.py).
 portal_site_ensure() {
   local dir
   dir=$(portal_dir)
@@ -810,8 +812,10 @@ portal_site_ensure() {
   info "Created $dir/site.md: edit the introduction and contact there, then rerun the portal stage."
 }
 
+# portal_unit_render EXEC: the managed unit with EXEC as ExecStart.
 portal_unit_render() {
-  sed -e "s@__HERMES_HOME__@$(platform_hermes_home)@g" -e "s/__PORTAL_PORT__/$project_portal_port/g" \
+  sed -e "s@__PORTAL_EXEC__@$1@g" \
+    -e "s@__HERMES_HOME__@$(platform_hermes_home)@g" -e "s/__PORTAL_PORT__/$project_portal_port/g" \
     -e "s/__PORTAL_DOMAIN__/$(stack_get PORTAL_DOMAIN)/g" -e "s/__CHAT_DOMAIN__/$(stack_get CHAT_DOMAIN)/g" \
     -e "s/__NOTE_DOMAIN__/$(stack_get NOTE_DOMAIN)/g" "$repo_root/editions/project/systemd/oaos-portal.service"
 }
@@ -833,6 +837,7 @@ portal_mattermost_settings() {
 
 do_portal() {
   local dir unit_dir unit rendered current token team result="" output admins secret changed=0 sys
+  local program origin exec_line stale portal_bin code
   local mmctl=/opt/mattermost/bin/mmctl
   sys=$(test_root)
   need_hermes || return 3
@@ -886,27 +891,48 @@ print(",".join(u["id"] for u in users if re.match(r"^[a-z0-9]{26}$", str(u.get("
   token=''
   [[ $team =~ ^[a-z0-9]{26}$ ]] || { warn 'OAOS_PORTAL_TEAM_ID is not a Mattermost team ID.'; return 3; }
 
-  # Operator text, managed service copy, user unit.
+  # Operator text, managed service program, user unit.
   portal_site_ensure || return 1
   dir=$(portal_dir)
   private_dir "$dir/bin" || return 1
-  if ! cmp -s "$repo_root/editions/project/portal/server.py" "$dir/bin/oaos-portal.py"; then
-    install -m 700 "$repo_root/editions/project/portal/server.py" "$dir/bin/oaos-portal.py.tmp" &&
-      mv -- "$dir/bin/oaos-portal.py.tmp" "$dir/bin/oaos-portal.py" || return 1
+  # The verified oaos-portal binary (bootstrap/lib/oaos-bin.sh: the SHA-256 pinned in
+  # bootstrap/oaos-bin.lock, or OAOS_PORTAL_BIN), else the Python server.py as before.
+  code=0
+  portal_bin=$(oaos_bin_path oaos-portal 2>/dev/null) || code=$?
+  if ((code == 0)) && [[ -n $portal_bin ]]; then
+    program="$dir/bin/oaos-portal"; origin=$portal_bin; stale="$dir/bin/oaos-portal.py"; exec_line=$portal_exec_binary
+    if [[ -n ${OAOS_PORTAL_BIN:-} ]]; then info 'Portal program: the oaos-portal binary named by OAOS_PORTAL_BIN.'
+    else info "Portal program: the oaos-portal release binary $(oaos_bin_lock_version "${OAOS_BIN_LOCK:-$repo_root/bootstrap/oaos-bin.lock}") (SHA-256 pinned in bootstrap/oaos-bin.lock)."; fi
+  else
+    if ((code == 3)); then warn 'Portal: the oaos-portal binary failed verification (OAOS_PORTAL_BIN, checksum or source); using the Python server.py.'
+    else warn 'Portal: no verified oaos-portal binary for this platform or release (offline, or not in bootstrap/oaos-bin.lock); using the Python server.py.'; fi
+    program="$dir/bin/oaos-portal.py"; origin="$repo_root/editions/project/portal/server.py"; stale="$dir/bin/oaos-portal"; exec_line=$portal_exec_python
+  fi
+  if ! cmp -s "$origin" "$program"; then
+    install -m 700 "$origin" "$program.tmp" && mv -- "$program.tmp" "$program" || return 1
     changed=1
   fi
-  HOME=$(oaos_home) HERMES_HOME=$(platform_hermes_home) OAOS_PORTAL_HOME=$dir \
-    oaos_python -I "$dir/bin/oaos-portal.py" --init || { warn 'Portal database initialisation failed.'; return 1; }
+  chmod 700 "$program" || return 1
+  if [[ $exec_line == "$portal_exec_binary" ]]; then
+    HOME=$(oaos_home) HERMES_HOME=$(platform_hermes_home) OAOS_PORTAL_HOME=$dir \
+      "$program" --init || { warn 'Portal database initialisation failed.'; return 1; }
+  else
+    HOME=$(oaos_home) HERMES_HOME=$(platform_hermes_home) OAOS_PORTAL_HOME=$dir \
+      oaos_python -I "$program" --init || { warn 'Portal database initialisation failed.'; return 1; }
+  fi
   unit_dir="$(oaos_home)/.config/systemd/user"
   unit="$unit_dir/oaos-portal.service"
   mkdir -p "$unit_dir" || return 1
-  rendered=$(portal_unit_render)
+  rendered=$(portal_unit_render "$exec_line")
   if [[ $(cat "$unit" 2>/dev/null || true) != "$rendered" ]]; then
     [[ ! -e $unit || $(head -n1 "$unit") == '# OAOS Project managed unit'* ]] ||
       { warn "$unit is not managed by OAOS; preserving it."; return 3; }
     printf '%s\n' "$rendered" > "$unit.tmp" && chmod 644 "$unit.tmp" && mv -- "$unit.tmp" "$unit" || return 1
     changed=1
   fi
+  # The unit no longer runs the other program: remove the stale managed copy (portal.db and
+  # site.md stay).
+  if [[ -e $stale || -L $stale ]]; then rm -f -- "$stale" || return 1; info "Removed the previous portal program $stale."; fi
   systemctl --user daemon-reload || { warn 'systemd user manager unavailable (linger is enabled by the gateway stage).'; return 3; }
   systemctl --user enable oaos-portal.service >/dev/null 2>&1 || { warn 'Could not enable oaos-portal.service.'; return 3; }
   if ((changed)); then systemctl --user restart oaos-portal.service || return 3

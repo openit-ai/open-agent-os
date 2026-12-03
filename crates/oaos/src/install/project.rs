@@ -19,6 +19,7 @@ use super::ctx::{Ctx, Done, dirname};
 use super::lane;
 use super::project_stack as stack;
 use super::project_text as text;
+use super::release_bin;
 use super::stages::{
     APP_PASSWORD, MAIL_ADDRESS, MAIL_HOST, Opts, Step, code, config_value, default_host,
     ensure_unattended_deny, env_get, env_put, gate_value, hermes_works, installer_stale,
@@ -1116,7 +1117,8 @@ fn portal_page_install(ctx: &Ctx, sys: &str, web_root: &str) -> Step {
 }
 
 /// `~/oaos/portal` (0700) holds the operator text site.md (kept across reruns), the managed
-/// service copy `bin/oaos-portal.py` and portal.db (0600, created by the service).
+/// service program in `bin/` (the oaos-portal binary or the Python fallback `oaos-portal.py`)
+/// and portal.db (0600, created by the service).
 fn portal_site_ensure(ctx: &Ctx) -> Step {
     let dir = portal_dir(ctx);
     private_dir(ctx, &dir).map_err(|_| 1)?;
@@ -1948,13 +1950,20 @@ fn portal_mattermost_settings(ctx: &Ctx, mmctl: &str) {
     }
 }
 
-fn portal_unit_render(ctx: &Ctx) -> Result<String, i32> {
+/// The two `ExecStart` forms (`portal_exec_binary`, `portal_exec_python`); the verifiers accept
+/// exactly these.
+pub(super) const PORTAL_EXEC_BINARY: &str = "%h/oaos/portal/bin/oaos-portal";
+pub(super) const PORTAL_EXEC_PYTHON: &str = "/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py";
+
+/// `portal_unit_render EXEC`
+fn portal_unit_render(ctx: &Ctx, exec: &str) -> Result<String, i32> {
     let file = format!("{}/editions/project/systemd/oaos-portal.service", ctx.repo);
     let Some(raw) = ctx.read(&file) else {
         eprintln!("sed: can't read {file}: No such file or directory");
         return Err(2);
     };
     Ok(String::from_utf8_lossy(&raw)
+        .replace("__PORTAL_EXEC__", exec)
         .replace(
             "__HERMES_HOME__",
             &lane::hermes_home(ctx).unwrap_or_default(),
@@ -2082,33 +2091,68 @@ fn portal(ctx: &Ctx) -> Step {
         return Err(3);
     }
 
-    // Operator text, managed service copy, user unit.
+    // Operator text, managed service program, user unit.
     portal_site_ensure(ctx).map_err(|_| 1)?;
     let dir = portal_dir(ctx);
     private_dir(ctx, &format!("{dir}/bin")).map_err(|_| 1)?;
-    let server = format!("{}/editions/project/portal/server.py", ctx.repo);
-    let copy = format!("{dir}/bin/oaos-portal.py");
+    // The verified oaos-portal binary (the SHA-256 pinned in bootstrap/oaos-bin.lock, or
+    // OAOS_PORTAL_BIN), else the Python server.py as before.
+    let (program, origin, stale, exec) = match release_bin::portal_bin(ctx) {
+        Ok(bin) => {
+            if ctx.var("OAOS_PORTAL_BIN").is_some() {
+                ctx.info("Portal program: the oaos-portal binary named by OAOS_PORTAL_BIN.");
+            } else {
+                ctx.info(&format!(
+                    "Portal program: the oaos-portal release binary {} (SHA-256 pinned in bootstrap/oaos-bin.lock).",
+                    release_bin::pinned_version(ctx)
+                ));
+            }
+            (
+                format!("{dir}/bin/oaos-portal"),
+                bin,
+                format!("{dir}/bin/oaos-portal.py"),
+                PORTAL_EXEC_BINARY,
+            )
+        }
+        Err(code) => {
+            if code == 3 {
+                ctx.warn("Portal: the oaos-portal binary failed verification (OAOS_PORTAL_BIN, checksum or source); using the Python server.py.");
+            } else {
+                ctx.warn("Portal: no verified oaos-portal binary for this platform or release (offline, or not in bootstrap/oaos-bin.lock); using the Python server.py.");
+            }
+            (
+                format!("{dir}/bin/oaos-portal.py"),
+                format!("{}/editions/project/portal/server.py", ctx.repo),
+                format!("{dir}/bin/oaos-portal"),
+                PORTAL_EXEC_PYTHON,
+            )
+        }
+    };
     let mut changed = false;
-    if !ctx.same(&server, &copy) {
-        let tmp = format!("{copy}.tmp");
+    if !ctx.same(&origin, &program) {
+        let tmp = format!("{program}.tmp");
         if !ctx
             .cmd("install")
-            .args(["-m", "700", server.as_str(), tmp.as_str()])
+            .args(["-m", "700", origin.as_str(), tmp.as_str()])
             .run()
             .ok()
-            || ctx.rename(&tmp, &copy).is_err()
+            || ctx.rename(&tmp, &program).is_err()
         {
             return Err(1);
         }
         changed = true;
     }
-    let py = python(ctx).map_err(|_| 1)?;
-    let init = ctx
-        .cmd(&py)
+    ctx.chmod(&program, 0o700).map_err(|_| 1)?;
+    let init = if exec == PORTAL_EXEC_BINARY {
+        ctx.cmd(&program).arg("--init")
+    } else {
+        let py = python(ctx).map_err(|_| 1)?;
+        ctx.cmd(&py).args(["-I", program.as_str(), "--init"])
+    };
+    let init = init
         .env("HOME", ctx.home())
         .env("HERMES_HOME", lane::hermes_home(ctx).unwrap_or_default())
         .env("OAOS_PORTAL_HOME", dir.clone())
-        .args(["-I", copy.as_str(), "--init"])
         .run();
     if !init.ok() {
         ctx.warn("Portal database initialisation failed.");
@@ -2117,7 +2161,7 @@ fn portal(ctx: &Ctx) -> Step {
     let unit_dir = format!("{}/.config/systemd/user", ctx.home());
     let unit = format!("{unit_dir}/oaos-portal.service");
     ctx.mkdir_p(&unit_dir).map_err(|_| 1)?;
-    let rendered = portal_unit_render(ctx)?;
+    let rendered = portal_unit_render(ctx, exec)?;
     let current = ctx
         .read(&unit)
         .map(|b| {
@@ -2140,6 +2184,14 @@ fn portal(ctx: &Ctx) -> Step {
             return Err(1);
         }
         changed = true;
+    }
+    // The unit no longer runs the other program: remove the stale managed copy (portal.db and
+    // site.md stay).
+    if ctx.exists(&stale) || ctx.is_link(&stale) {
+        if !ctx.cmd("rm").args(["-f", "--", stale.as_str()]).run().ok() {
+            return Err(1);
+        }
+        ctx.info(&format!("Removed the previous portal program {stale}."));
     }
     let user = |args: &[&str]| {
         ctx.cmd("systemctl")

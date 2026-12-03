@@ -481,6 +481,61 @@ run_case portal-team-pending portal_team_pending "${portal[@]}" -- --stage porta
 run_case portal portal_home "${portal[@]}" -- --stage portal --recheck --skip-verify
 again portal "${portal[@]}" -- --stage portal --recheck --skip-verify
 run_case portal-two-teams portal_home "${portal[@]}" MOCK_MODE=teams2 -- --stage portal
+# The oaos-portal binary (docs/spec/project-portal.md §8): OAOS_PORTAL_BIN, a release asset in the
+# cache that matches the lock, and every case without a verified binary (Python fallback). The
+# stand-in binary records its calls in the mock log.
+fake_portal="$temp_root/fake-oaos-portal"
+cat > "$fake_portal" <<'SH'
+#!/usr/bin/env bash
+printf 'oaos-portal %s\n' "$*" >> "$MOCK_LOG"
+SH
+chmod 700 "$fake_portal"
+case $(uname -m) in x86_64|amd64) portal_asset=oaos-portal-x86_64-unknown-linux-musl ;; *) portal_asset=oaos-portal-aarch64-unknown-linux-musl ;; esac
+portal_lock_cache() {
+  portal_home
+  mkdir -p "$HOME/bin-cache/vtest"
+  cp "$fake_portal" "$HOME/bin-cache/vtest/$portal_asset"
+  chmod 700 "$HOME/bin-cache" "$HOME/bin-cache/vtest" "$HOME/bin-cache/vtest/$portal_asset"
+  printf '# version vtest\n%s  %s\n' "$(sha256sum < "$fake_portal" | cut -c1-64)" "$portal_asset" > "$HOME/oaos-bin.lock"
+}
+portal_lock_tampered() { portal_lock_cache; printf 'tampered\n' >> "$HOME/bin-cache/vtest/$portal_asset"; }
+portal_lock_no_asset() { portal_home; printf '# version vtest\n' > "$HOME/oaos-bin.lock"; }
+lock=(OAOS_BIN_LOCK=HOME/oaos-bin.lock OAOS_BIN_CACHE=HOME/bin-cache)
+# expect_program CASE binary|python: both implementations left that ExecStart and program.
+expect_program() {
+  local impl home unit
+  for impl in shell rust; do
+    home="$temp_root/$impl/$1"
+    unit="$home/.config/systemd/user/oaos-portal.service"
+    [[ $(grep -c '^ExecStart=' "$unit") == 1 ]] || fail "$impl $1: not one ExecStart"
+    if [[ $2 == binary ]]; then
+      grep -Fqx 'ExecStart=%h/oaos/portal/bin/oaos-portal' "$unit" && [[ -x $home/oaos/portal/bin/oaos-portal && ! -e $home/oaos/portal/bin/oaos-portal.py ]] &&
+        cmp -s "$fake_portal" "$home/oaos/portal/bin/oaos-portal" && grep -Fqx 'oaos-portal --init' "$home.mock" || fail "$impl $1: the binary was not installed and initialised"
+    else
+      grep -Fqx 'ExecStart=/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py' "$unit" && [[ ! -e $home/oaos/portal/bin/oaos-portal ]] &&
+        cmp -s "$repo_root/editions/project/portal/server.py" "$home/oaos/portal/bin/oaos-portal.py" &&
+        grep -Fq 'using the Python server.py' "$home.err" || fail "$impl $1: not the reported Python fallback"
+    fi
+  done
+}
+expect_program portal python
+run_case portal-binary portal_home "${portal[@]}" "OAOS_PORTAL_BIN=$fake_portal" -- --stage portal --recheck --skip-verify
+expect_program portal-binary binary
+again portal-binary "${portal[@]}" "OAOS_PORTAL_BIN=$fake_portal" -- --stage portal --recheck --skip-verify
+# Upgrade of the Python install above, then back to the fallback when no binary is verified.
+again portal "${portal[@]}" "OAOS_PORTAL_BIN=$fake_portal" -- --stage portal --recheck --skip-verify
+expect_program portal binary
+again portal "${portal[@]}" -- --stage portal --recheck --skip-verify
+expect_program portal python
+run_case portal-bin-missing portal_home "${portal[@]}" OAOS_PORTAL_BIN=HOME/absent -- --stage portal --recheck --skip-verify
+expect_program portal-bin-missing python
+run_case portal-lock-cache portal_lock_cache "${portal[@]}" "${lock[@]}" -- --stage portal --recheck --skip-verify
+expect_program portal-lock-cache binary
+run_case portal-lock-tampered portal_lock_tampered "${portal[@]}" "${lock[@]}" -- --stage portal --recheck --skip-verify
+expect_program portal-lock-tampered python
+for impl in shell rust; do [[ ! -e $temp_root/$impl/portal-lock-tampered/bin-cache/vtest/$portal_asset ]] || fail "$impl kept a cache entry that does not match the lock"; done
+run_case portal-lock-no-asset portal_lock_no_asset "${portal[@]}" "${lock[@]}" -- --stage portal --recheck --skip-verify
+expect_program portal-lock-no-asset python
 
 # --- verify --------------------------------------------------------------------------------
 run_case verify none OAOS_VERIFY_RETRY_SLEEP=0 -- --stage verify

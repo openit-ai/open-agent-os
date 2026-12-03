@@ -45,8 +45,10 @@ jobs:
         run: cargo build --release --locked -p oaos-portal
       # docs/spec/project-portal.md: both implementations pass the same smoke, and each
       # reads the database the other wrote (P-03).
+      # The Shell installer's portal stage: Python fallback first, then the upgrade to the
+      # oaos-portal binary (SMOKE_OAOS_PORTAL_BIN, docs/spec/project-portal.md §8).
       - name: Smoke with the Rust implementation
-        run: OAOS_PORTAL_IMPL=rust OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
+        run: OAOS_PORTAL_IMPL=rust OAOS_PORTAL_RUST_BIN=$PWD/target/release/oaos-portal SMOKE_OAOS_PORTAL_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/project-portal-smoke.sh
       # docs/spec/oaos-cli.md C-26/C-27: python-dotenv (what Hermes uses) is the reference.
       - name: .env rules match python-dotenv
         run: |
@@ -75,10 +77,13 @@ jobs:
         run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/personal-install-diff.sh < /dev/null
       # docs/spec/oaos-cli.md §19: the Project smoke on the binary path (`oaos install project`;
       # the Shell path runs in cross-platform.yml). personal-to-project runs in the Personal loop.
+      # Each smoke runs twice: without a portal binary (Python fallback only) and with the
+      # oaos-portal binary (`oaos install project` installs and starts it; verify accepts it).
       - name: Project smoke on the oaos binary path
         run: |
           for t in project-smoke project-portal-smoke; do
             SMOKE_OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/$t.sh < /dev/null
+            SMOKE_OAOS_BIN=$PWD/target/release/oaos SMOKE_OAOS_PORTAL_BIN=$PWD/target/release/oaos-portal bash bootstrap/tests/$t.sh < /dev/null
           done
       - name: Project installer — oaos and the Shell installer agree
         run: OAOS_BIN=$PWD/target/release/oaos bash bootstrap/tests/project-install-diff.sh < /dev/null

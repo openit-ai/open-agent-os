@@ -450,6 +450,29 @@ if [[ ! -f $home/.config/systemd/user/oaos-portal.service ]]; then
 elif result=$(project_portal_health); then
   record 'Portal service' PASS "oaos-portal answers on 127.0.0.1:$project_portal_port ($result)"
 else record 'Portal service' FAIL "oaos-portal does not answer on 127.0.0.1:$project_portal_port"; fi
+# The managed unit runs one of the two programs the portal stage installs (the verified
+# oaos-portal binary or the Python fallback), owner-only, with the managed settings.
+portal_unit="$home/.config/systemd/user/oaos-portal.service"
+portal_user=$(id -un)
+portal_exec=$(sed -n 's/^ExecStart=//p' "$portal_unit" 2>/dev/null || true)
+case $portal_exec in
+  "$portal_exec_binary") portal_program="$portal_home/bin/oaos-portal"; portal_kind='the oaos-portal binary' ;;
+  "$portal_exec_python") portal_program="$portal_home/bin/oaos-portal.py"; portal_kind='the Python fallback' ;;
+  *) portal_program='' ;;
+esac
+if [[ ! -f $portal_unit ]]; then
+  record 'Portal program' FAIL 'oaos-portal user unit absent; run the portal stage'
+elif [[ $(head -n 1 "$portal_unit") != '# OAOS Project managed unit'* || -z $portal_program ]]; then
+  record 'Portal program' FAIL "oaos-portal.service is not the managed unit (one ExecStart: $portal_exec_binary or $portal_exec_python); rerun portal"
+elif ! grep -Fxq 'Environment=OAOS_PORTAL_HOME=%h/oaos/portal' "$portal_unit" || ! grep -Fxq "Environment=OAOS_PORTAL_PORT=$project_portal_port" "$portal_unit" ||
+     ! grep -Fxq 'UMask=0077' "$portal_unit" || ! grep -Fxq 'NoNewPrivileges=yes' "$portal_unit" || ! grep -Fxq 'Restart=on-failure' "$portal_unit"; then
+  record 'Portal program' FAIL 'oaos-portal.service lacks the managed data directory, port, UMask, NoNewPrivileges or restart policy; rerun portal'
+elif [[ $(stat -c '%a %U' "$portal_unit" 2>/dev/null || true) != "644 $portal_user" ]]; then
+  record 'Portal program' FAIL "oaos-portal.service must be 644 and owned by $portal_user; rerun portal"
+elif [[ $(stat -c '%a %U' "$portal_home/bin" 2>/dev/null || true) != "700 $portal_user" || -L $portal_program || ! -f $portal_program ||
+        $(stat -c '%a %U' "$portal_program" 2>/dev/null || true) != "700 $portal_user" ]]; then
+  record 'Portal program' FAIL "$portal_program must be a regular file, 700, in a 700 directory, owned by $portal_user; rerun portal"
+else record 'Portal program' PASS "ExecStart runs $portal_kind $portal_program (700)"; fi
 if [[ $(stat -c '%a' "$portal_home" 2>/dev/null || true) == 700 && $(stat -c '%a %U' "$portal_home/portal.db" 2>/dev/null || true) == "600 $(id -un)" ]]; then
   record 'Portal data' PASS "$portal_home is 700 and portal.db is 600"
 else record 'Portal data' FAIL "$portal_home must be 700 and portal.db 600 (owner only)"; fi

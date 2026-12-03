@@ -101,6 +101,80 @@ fn user(ctx: &Ctx) -> String {
     ctx.cmd("id").arg("-un").capture().run().text()
 }
 
+/// The `Portal program` row: the managed unit runs one of the two programs the portal stage
+/// installs (the verified oaos-portal binary or the Python fallback), owner-only, with the
+/// managed settings.
+fn portal_program(ctx: &Ctx, rows: &mut Rows, home: &str, portal_home: &str, port: &str) {
+    const ROW: &str = "Portal program";
+    let unit_file = format!("{home}/.config/systemd/user/oaos-portal.service");
+    let user = user(ctx);
+    let unit = ctx
+        .read(&unit_file)
+        .map(|raw| String::from_utf8_lossy(&raw).into_owned())
+        .unwrap_or_default();
+    let exec = unit
+        .lines()
+        .filter_map(|line| line.strip_prefix("ExecStart="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (program, kind) = match exec.as_str() {
+        project::PORTAL_EXEC_BINARY => (
+            format!("{portal_home}/bin/oaos-portal"),
+            "the oaos-portal binary",
+        ),
+        project::PORTAL_EXEC_PYTHON => (
+            format!("{portal_home}/bin/oaos-portal.py"),
+            "the Python fallback",
+        ),
+        _ => (String::new(), ""),
+    };
+    let has = |line: &str| unit.lines().any(|l| l == line);
+    if !ctx.is_file(&unit_file) {
+        rows.fail(ROW, "oaos-portal user unit absent; run the portal stage");
+    } else if !unit
+        .lines()
+        .next()
+        .unwrap_or("")
+        .starts_with("# OAOS Project managed unit")
+        || program.is_empty()
+    {
+        rows.fail(
+            ROW,
+            &format!(
+                "oaos-portal.service is not the managed unit (one ExecStart: {} or {}); rerun portal",
+                project::PORTAL_EXEC_BINARY,
+                project::PORTAL_EXEC_PYTHON
+            ),
+        );
+    } else if !has("Environment=OAOS_PORTAL_HOME=%h/oaos/portal")
+        || !has(&format!("Environment=OAOS_PORTAL_PORT={port}"))
+        || !has("UMask=0077")
+        || !has("NoNewPrivileges=yes")
+        || !has("Restart=on-failure")
+    {
+        rows.fail(
+            ROW,
+            "oaos-portal.service lacks the managed data directory, port, UMask, NoNewPrivileges or restart policy; rerun portal",
+        );
+    } else if stat(ctx, "%a %U", &unit_file) != format!("644 {user}") {
+        rows.fail(
+            ROW,
+            &format!("oaos-portal.service must be 644 and owned by {user}; rerun portal"),
+        );
+    } else if stat(ctx, "%a %U", &format!("{portal_home}/bin")) != format!("700 {user}")
+        || ctx.is_link(&program)
+        || !ctx.is_file(&program)
+        || stat(ctx, "%a %U", &program) != format!("700 {user}")
+    {
+        rows.fail(
+            ROW,
+            &format!("{program} must be a regular file, 700, in a 700 directory, owned by {user}; rerun portal"),
+        );
+    } else {
+        rows.pass(ROW, &format!("ExecStart runs {kind} {program} (700)"));
+    }
+}
+
 /// `$(cmd 2>/dev/null | tail -n 1)`: the last line of the output.
 fn last_line(out: &str) -> String {
     let body = out.strip_suffix('\n').unwrap_or(out);
@@ -861,6 +935,7 @@ fn checks(ctx: &Ctx, opts: &Opts) -> Result<Rows, i32> {
             ),
         }
     }
+    portal_program(ctx, &mut rows, &home, &portal_home, &portal_port);
     let data_ok = stat(ctx, "%a", &portal_home) == "700"
         && stat(ctx, "%a %U", &format!("{portal_home}/portal.db")) == format!("600 {}", user(ctx));
     if data_ok {

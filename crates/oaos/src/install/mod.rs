@@ -11,6 +11,7 @@ mod migrate;
 mod project;
 mod project_stack;
 mod project_text;
+mod release_bin;
 mod stages;
 mod text;
 mod verifier;

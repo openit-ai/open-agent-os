@@ -412,6 +412,21 @@ p_cases=$cases
 # --- Project -----------------------------------------------------------------------------------
 verifier_file=project-verify.sh
 verify_word=project
+# portal_unit EXEC PROGRAM: the managed oaos-portal unit (rendered from the template) running
+# EXEC, and the owner-only program file it runs.
+portal_exec_binary='%h/oaos/portal/bin/oaos-portal'
+portal_exec_python='/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py'
+portal_unit() {
+  mkdir -p "$HOME/oaos/portal/bin" "$HOME/.config/systemd/user"
+  chmod 700 "$HOME/oaos/portal" "$HOME/oaos/portal/bin"
+  rm -f -- "$HOME/oaos/portal/bin/oaos-portal" "$HOME/oaos/portal/bin/oaos-portal.py"
+  sed -e "s@__PORTAL_EXEC__@$1@" -e "s@__HERMES_HOME__@$HOME/.hermes@" -e 's/__PORTAL_PORT__/8790/' \
+    -e 's/__PORTAL_DOMAIN__/portal.example.invalid/' -e 's/__CHAT_DOMAIN__/chat.example.invalid/' -e 's/__NOTE_DOMAIN__/note.example.invalid/' \
+    "$repo_root/editions/project/systemd/oaos-portal.service" > "$HOME/.config/systemd/user/oaos-portal.service"
+  chmod 644 "$HOME/.config/systemd/user/oaos-portal.service"
+  printf '#!/bin/sh\nexit 0\n' > "$HOME/oaos/portal/bin/$2"
+  chmod 700 "$HOME/oaos/portal/bin/$2"
+}
 project_home() {
   personal_home
   mkdir -p "$HOME/oaos/stack" "$HOME/oaos/portal" "$HOME/.hermes/scripts"
@@ -420,7 +435,7 @@ project_home() {
   chmod 700 "$HOME/oaos/portal"
   printf 'db\n' > "$HOME/oaos/portal/portal.db"
   chmod 600 "$HOME/oaos/portal/portal.db"
-  printf '[Service]\n' > "$HOME/.config/systemd/user/oaos-portal.service"
+  portal_unit "$portal_exec_python" oaos-portal.py
   printf '{"platforms": {"telegram": {"state": "connected"}, "mattermost": {"state": "disconnected"}}}\n' > "$HOME/.hermes/gateway_state.json"
   cat >> "$HOME/.hermes/.env" <<'ENV'
 MATTERMOST_TOKEN=mmbottokenabcdefghij
@@ -474,6 +489,37 @@ run_case j-ol-http project_home "${linux[@]}" "${services[@]}" "${closed_mail[@]
 run_case j-stale-result project_stale_result "${linux[@]}" "${services[@]}" "${good_tg[@]}" "${closed_mail[@]}" --
 run_case j-stack-secrets project_secrets_in_stack "${linux[@]}" "${services[@]}" -- --offline
 run_case j-repo-backup-script project_repo_backup "${linux[@]}" -- --offline --json
+# Portal program row: either ExecStart form passes, everything else fails the same way.
+portal_binary_home() { project_home; portal_unit "$portal_exec_binary" oaos-portal; }
+portal_mode_home() { project_home; chmod 755 "$HOME/oaos/portal/bin/oaos-portal.py"; }
+portal_dir_mode_home() { portal_binary_home; chmod 755 "$HOME/oaos/portal/bin"; }
+portal_link_home() { portal_binary_home; mv "$HOME/oaos/portal/bin/oaos-portal" "$HOME/real-portal"; ln -s ../../../real-portal "$HOME/oaos/portal/bin/oaos-portal"; }
+portal_other_exec_home() { project_home; portal_unit '/usr/bin/python3 -I /tmp/oaos-portal.py' oaos-portal.py; }
+portal_two_exec_home() { project_home; printf 'ExecStart=%s\n' "$portal_exec_binary" >> "$HOME/.config/systemd/user/oaos-portal.service"; }
+portal_lax_unit_home() { portal_binary_home; sed -i '/^UMask=/d' "$HOME/.config/systemd/user/oaos-portal.service"; }
+portal_unit_mode_home() { project_home; chmod 664 "$HOME/.config/systemd/user/oaos-portal.service"; }
+portal_unmanaged_home() { project_home; sed -i '1d' "$HOME/.config/systemd/user/oaos-portal.service"; }
+portal_missing_home() { portal_binary_home; rm -f -- "$HOME/oaos/portal/bin/oaos-portal"; }
+# expect_row CASE STATUS: both implementations reported the Portal program row with STATUS.
+expect_row() {
+  local impl
+  for impl in shell rust; do
+    grep -Eq "^[0-9]+ +Portal program +$2 " "$temp_root/$impl/$1.out" || fail "$impl $1: Portal program is not $2"
+  done
+}
+run_case j-portal-python project_home "${linux[@]}" -- --offline
+expect_row j-portal-python PASS
+grep -Fq 'ExecStart runs the Python fallback' "$temp_root/shell/j-portal-python.out" || fail 'Python fallback evidence'
+run_case j-portal-binary portal_binary_home "${linux[@]}" -- --offline
+expect_row j-portal-binary PASS
+grep -Fq 'ExecStart runs the oaos-portal binary' "$temp_root/shell/j-portal-binary.out" || fail 'binary evidence'
+for item in mode:portal_mode_home dir-mode:portal_dir_mode_home link:portal_link_home two-exec:portal_two_exec_home lax-unit:portal_lax_unit_home \
+  unit-mode:portal_unit_mode_home unmanaged:portal_unmanaged_home missing:portal_missing_home other-exec:portal_other_exec_home; do
+  run_case "j-portal-${item%%:*}" "${item#*:}" "${linux[@]}" -- --offline
+  expect_row "j-portal-${item%%:*}" FAIL
+done
+run_case j-portal-json portal_binary_home "${linux[@]}" -- --offline --json
+grep -Fq '"Portal program"' "$temp_root/shell/j-portal-json.out" || fail 'Portal program absent from the JSON report'
 j_cases=$((cases - p_cases))
 
 [[ $(grep -c '^verify personal' "$temp_root/oaos-calls.log") -ge $((p_cases - 1)) ]] || fail 'oaos verify personal was not called for every Personal case'
