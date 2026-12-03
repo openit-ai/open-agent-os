@@ -2,7 +2,7 @@
 <!-- Company edition: see LICENSE-COMPANY at the repository root. -->
 # Company 콘솔 서비스 `oaos-company serve` 명세 (ADR 0003 R3-b)
 
-- 상태: 구현(R3-b, 2026-12-03). 옛 구현(`editions/company/app/console_app.py`·`console.py`·`project_api.py`)은 대체 경로로 남는다. 제거는 R4.
+- 상태: 구현(R3-b, 2026-12-03). 거버넌스 API·콘솔 승인 화면·D-DB1/D-DB2(R3-c, ADR 0001 R1·R2, 2026-12-03)는 §11. 옛 구현(`editions/company/app/console_app.py`·`console.py`·`project_api.py`)은 대체 경로로 남는다. 제거는 R4.
 - 관련: [ADR 0003](../adr/0003-rust-language-transition.md) §2·§2.1·§3 R3·§4, [ADR 0001](../adr/0001-company-runtime-governance.md)(거버넌스 API, R3-c), [Company 설계](../company-design.md) §6·§8·O2·O3·O6·O9, [Company README](../../editions/company/README.md) C09·C10, [Vault·이전 명세](company-vault.md)(R3-a).
 - 순서: ADR 0003 §2의 완성도 우선 원칙대로 ① 기능 명세(§2~§6) → ② 옛 구현 감사(§8) → ③ 시험 보강(§7) → ④ 구현 → ⑤ 측정(§9).
 
@@ -36,7 +36,9 @@
 | POST `/company/login/start` | 등록 활성 계정만 코드 발급·DM | 200 · 400 · 401 · 429 · 503 |
 | POST `/company/login/confirm` | 코드 1회 소비 → 세션 쿠키, `/company/console` | 303 · 400 · 401 · 503 |
 | POST `/company/logout` | 세션+CSRF면 폐기·쿠키 삭제, 아니면 쿠키 그대로 `/company/login` | 303 · 503 |
-| `/company/api/v1/*` | ADR 0001 거버넌스 API 자리(R3-c). 지금은 다른 미지 경로와 같은 404 | 404 |
+| GET `/company/console/approvals` | 관리자 세션: 조직의 대기 중 JIT 승인 요청 표와 승인·거부 폼(본인 요청에는 폼 없음). 구성원 403, 세션 없음 → 로그인 303. **Rust만**(§11.4) | 200 · 303 · 403 · 503 |
+| POST `/company/console/approvals/decide` | 관리자 세션+CSRF, `approval_id`·`decision=approve|deny` → C07 `decide_approval`(요청자 본인은 `self_denied`). **Rust만** | 200 · 400 · 403 · 503 |
+| `/company/api/v1/*` | ADR 0001 거버넌스 API — **유닉스 소켓에서만**(§11). TCP(nginx 뒤)에서는 다른 미지 경로와 같은 404 | 404 |
 | 그 밖의 GET·POST 경로 | `not found\n` | 404 |
 | GET·POST 외 메서드(HEAD 포함) | `BaseHTTPRequestHandler.send_error(501)` 모양 | 501 |
 
@@ -96,7 +98,7 @@ POST 공통 순서(옛 구현과 같음): ① `Origin`이 있고 `OAOS_COMPANY_H
 
 - `llm_router.rs`: `Model.usable()`(티어·과금 방식·승인·상한·지출) → 기본 경로 대체, 1차 호출 실패 시 사용 가능한 대체 모델로 한 번 재시도(문맥 그대로), 쓸 수 있는 모델이 없으면 거부. 오류에 공급자 오류 문구를 담지 않는다(Python은 담음).
 - `adapters.rs`: 공급자 선택(`skip` 기본)·조직 앱 확인 후에만 호출, Slack 서명(`v0=` HMAC)·시각 차 300초·재전송 거부, 수신자 경로(미등록·비활성·비서 없음), Notion 명시 공유·ACL 버전, 개인 위임의 owner·공급자·활성·읽기 전용 범위·범위 변경 확인.
-- 두 모듈은 `company-c16-smoke.sh`·`company-adapters-smoke.sh`의 Python 단언을 하나씩 옮긴 단위 시험을 가진다. **옛 서비스도 이 둘을 import하지 않는다**(HTTP 경로 없음, 직접 확인). 런타임 연결(Slack 이벤트·OAuth 콜백·비서 요청 경로)은 ADR 0001 O2·O3, R3-c 범위다. 그때까지 바이너리 안에서는 쓰이지 않는다(`dead_code` 허용을 모듈에 한정).
+- 두 모듈은 `company-c16-smoke.sh`·`company-adapters-smoke.sh`의 Python 단언을 하나씩 옮긴 단위 시험을 가진다. **옛 서비스도 이 둘을 import하지 않는다**(HTTP 경로 없음, 직접 확인). `llm_router::Model::usable()`은 R3-c부터 거버넌스 `/route`가 DB 판정 뒤 한 번 더 확인하는 데 쓴다(§11.2). 나머지(대체 재시도 `Router`, 어댑터)의 런타임 연결(Slack 이벤트·OAuth 콜백)은 ADR 0001 R4·R5 범위이고 그때까지 쓰이지 않는다(`dead_code` 허용을 모듈에 한정).
 
 ## 7. 시험
 
@@ -127,8 +129,8 @@ POST 공통 순서(옛 구현과 같음): ① `Origin`이 있고 `OAOS_COMPANY_H
 | D-S10 | C09 단계가 `systemctl --user enable --now`만 해서 이미 떠 있는 C02 health 프로세스가 재부팅 전까지 계속 응답(health만 보는 read-back은 통과) | **단계 수정**: `enable` 뒤 `restart` |
 | D-S11 | C09 쿠키 해석은 `SimpleCookie` 정규식 대신 `;` 단위 근사(따옴표 값 해제, 값 없는 비속성 키가 있으면 전체 무효) | 토큰 문자 `[A-Za-z0-9_-]`에서는 같음. 차분 시험 포함 |
 | D-S12 | 10초 제한이 psql 클라이언트만 죽임(서버 질의는 계속) | Rust는 취소 요청 |
-| D-DB1 | 코드를 다시 발급해도 앞 코드가 만료 전까지 유효(`console_begin_login`·`console_start_setup`이 이전 코드를 무효화하지 않음). 차분 시험 "login confirm stale code"가 두 구현 모두 303 | SQL 계약 — 이 PR 범위 밖(마이그레이션 필요), 후속 과제 |
-| D-DB2 | `console_login_codes`·`console_setup_codes`의 `request_id`는 `gen_random_uuid()`라 HTTP 요청 ID와 이어지지 않음(감사 행은 015 트리거로 요청 ID를 받음) | SQL 계약 — 후속 과제 |
+| D-DB1 | 코드를 다시 발급해도 앞 코드가 만료 전까지 유효(`console_begin_login`·`console_start_setup`이 이전 코드를 무효화하지 않음). 차분 시험 "login confirm stale code"가 두 구현 모두 303 | **R3-c 수정**(마이그레이션 025): 다시 발급하면 같은 G10 설정(조직)·같은 구성원의 살아 있는 코드를 같은 트랜잭션에서 소비 처리하고 `superseded_at` 기록. 차분 시험이 두 구현 모두 앞 코드를 거부함(`stale login code status 0`)을 단언 |
+| D-DB2 | `console_login_codes`·`console_setup_codes`의 `request_id`는 `gen_random_uuid()`라 HTTP 요청 ID와 이어지지 않음(감사 행은 015 트리거로 요청 ID를 받음) | **R3-c 수정**(마이그레이션 025): 두 함수가 `company.request_id()`(두 콘솔이 호출마다 첫 문장으로 넣는 `company.request_id` GUC)를 저장. 두 구현이 이미 그 GUC를 보내므로 Rust·Python 코드 변경은 필요 없었다(직접 확인: §3, `console_app.py` `_psql`). 거버넌스 스모크·차분 시험이 단언 |
 
 시험 공백이었던 것(이번에 차분 시험으로 덮음): Origin·Content-Type·Content-Length 실패, 미지 POST, 미등록·삭제 계정, 관리자 아닌 G10 시작, 확정 전 확인(409), 형식 오류 코드, 구성원 세션의 매핑(403), 잘못된 CSRF 로그아웃이 세션 유지, 5회 실패 잠금(429)과 다른 계정 영향 없음, DB·Project API 중단, 시크릿 없는 기동(3), C09 405·413·501·중첩 탭 경로.
 
@@ -149,4 +151,54 @@ Python RSS에는 요청마다 뜨는 `psql` 자식 프로세스가 빠져 있다
 ## 10. 남은 것
 
 - Python 유지(R4에서 제거): `console_app.py`·`console.py`·`project_api.py`(대체 경로, 단계가 항상 설치), `health.py`(C02 임시 health — C09가 유닛을 교체하므로 옮기지 않음), `llm_router.py`·`integration_adapters.py`(스모크의 Python 단언이 그대로 사용), `vault.py`(R3-a 대체 경로).
-- R3-c: ADR 0001 거버넌스 API(`/company/api/v1/*`, 유닉스 소켓 수신), 라우터·어댑터의 런타임 연결(O2·O3), D-S3·D-DB1·D-DB2.
+- R3-c 완료분은 §11. 남은 것: D-S3(4xx 분리 제안), C18 단계 스크립트 연결(§11.6), ADR 0001 R3~R5(프로필 자동화·LLM 게이트웨이·OAuth/Slack).
+
+## 11. 거버넌스 API (ADR 0001 R1·R2, R3-c, 2026-12-03)
+
+ADR 0001 §3의 결정을 이 서비스에 구현했다. Hermes 비서의 요청 경로가 이제 `authorize_action`·`identity_isolation_decision`·`llm_route_decision`을 단일 진입점으로 부른다(company-design §10 O2).
+
+### 11.1 수신·인증
+
+- **유닉스 소켓만**: `oaos-company serve`(C10)가 TCP `127.0.0.1:8765` 옆에 `~/.config/oaos-company/governance.sock`(또는 절대경로 `OAOS_COMPANY_GOVERNANCE_SOCKET`)을 연다. 상위 디렉터리가 이 계정 소유 0700일 때만 만들고(umask 0177로 bind 후 0600 확인), 디렉터리가 없으면(E가 아님) 조용히 건너뛰며, 그 밖의 실패(권한이 넓은 디렉터리, 소켓이 아닌 파일이 그 자리에 있음)는 stderr 한 줄 후 콘솔만 계속한다 — 플러그인은 그때 차단한다. 같은 계정의 낡은 소켓은 다음 기동에서 교체한다. SIGTERM 뒤 남은 소켓 파일에는 아무도 응답하지 않는다. TCP와 nginx에는 `/company/api/v1/*`가 없다(404).
+- **서비스 토큰**: 프로필마다 하나(`company.governance_tokens`, 마이그레이션 026). DB에는 SHA-256만. 다시 발급하면 이전 토큰을 폐기한다. 구성원에 묶인 토큰(개인 프로필)은 그 구성원만, 묶이지 않은 토큰(공유 프로필)은 조직의 활성 구성원 누구나 ACTOR로 쓸 수 있고 판정은 ACTOR 기준이다. 실행 역할은 토큰 테이블에 쓰기 권한이 없고(SELECT도 관리자 RLS만), `governance_*` SECURITY DEFINER 함수 4개(`oaos_company_definer` 소유, `db-definers.sql`)만 다룬다.
+- **요청 봉투**: `Authorization: Bearer <토큰>`과 `actor_id`(Hermes ACTOR = Project 사용자 ID), `profile`, `session_key`, `request_id`(UUID). POST는 `application/json` 본문(1 B~64 KiB), GET은 질의 문자열. `request_id`는 두 DB 호출 모두의 `company.request_id` GUC가 되어 감사 행이 Hermes 호출과 이어진다. 세션 키는 감사 메타데이터에 SHA-256 앞 16자로만 남는다.
+- **호출 순서**: ① `governance_authenticate(토큰 해시, 프로필, ACTOR)` — 무효·폐기·다른 프로필 토큰은 모두 `invalid_token`(존재 여부를 알리지 않음), 미등록·비활성 ACTOR는 `unregistered_actor`, 개인 토큰의 다른 구성원은 `actor_mismatch`(둘 다 감사 행). ② 새 연결에서 `company.org_id`·`company.member_id`를 인증된 구성원으로 두고 실행 역할로 판정 함수를 부른다. 모든 C04~C16 RLS·트리거·감사 규칙이 그대로 적용된다.
+
+### 11.2 경로
+
+| 메서드·경로 | 동작 | 응답 |
+|---|---|---|
+| GET `/company/api/v1/health` | 소켓 생존(인증·DB 없음) | 200 `{"status":"ok"}` |
+| POST `/company/api/v1/authorize` | `{action, digest, target?, approval_id?, identity?{assistant_id, secret_id, provider, output_id}}` → `governance_authorize`: identity가 있으면 C06 `identity_isolation_decision` 먼저 → 같은 (액션, 인자 다이제스트, 맥락 다이제스트)의 살아 있는 승인을 찾아 승인됐으면 `authorize_action`이 1회 소비, 대기면 같은 요청을 다시 알림, 없으면 `request_approval`. 맥락 다이제스트 = SHA-256(`oaos-governance/v1`, 프로필, target 또는 액션) — 세션이 바뀌어도 같은 작업이면 찾는다 | 200 `{"decision":"allow|deny|pending", "reason", "policy_version", "approval_id", "expires_at", "message"(pending: "관리자 승인 대기(요청 #id, 10분) — 승인 후 다시 요청하세요"), "request_id"}` |
+| POST `/company/api/v1/approvals` | 같은 바인딩으로 명시 요청(`governance_request_approval`): 살아 있는 요청이 있으면 그것(`existing`), 없으면 생성(`created`), 승인 대상이 아니면 `deny`(`not_required`·`default_deny`) | 200 |
+| GET `/company/api/v1/approvals/{id}` | 호출자 본인 요청의 상태(만료 시각이 지난 `pending`·`approved`는 `expired`로 보임) | 200 · 404 |
+| POST `/company/api/v1/route` | `{task_class, sensitivity?: normal|sensitive}` → `llm_route_decision`, 고른 모델을 `llm_router::Model::usable()`로 다시 확인, `sensitive`이면 premium 거부, 판정마다 `routing/llm_route` 감사 | 200 `{"decision":"allow|fallback|deny", "model", "provider", "tier", "fallback"{…}}` |
+| POST `/company/api/v1/audit` | `{event, outcome: allow|deny|error|ok|info, action?, reason?, metadata?}` → `c07_record_audit('runtime', …)`. 메타데이터는 요약만: 객체, 깊이 4, 문자열 512자, 직렬화 4 KiB, 민감 키(015 `c07_sensitive_name`과 같은 규칙, 모든 깊이) 거부 — DB 트리거가 한 번 더 막는다 | 200 `{"decision":"recorded"}` |
+
+실패는 모두 거부다: 400 형식 오류(이유는 필드 분류만, 값은 되비추지 않음), 401 토큰, 403 ACTOR, 404, 405, DB 실패 503 — 본문은 언제나 `{"decision":"deny","reason":…}`.
+
+### 11.3 토큰 명령
+
+`oaos-company governance issue ENV_FILE --profile NAME [--member PROJECT_USER_ID] --out FILE [--org SLUG]` · `revoke ENV_FILE --profile NAME` · `list ENV_FILE`. `ENV_FILE`은 `vault`와 같은 검사(0700 디렉터리의 이 계정 소유 0600 파일)를 통과해야 하고 그 libpq 값이 프로세스 환경 위에 얹힌다. 조직은 `--org`, 없으면 `OAOS_COMPANY_ORG_SLUG`, 없으면 `company`. `issue`는 32바이트 난수 토큰을 같은 디렉터리 임시 파일(0600, `O_NOFOLLOW`·`O_EXCL`)에 쓰고 이름을 바꾼다(이 계정 소유가 아니거나 심볼릭 링크인 대상은 거부, 쓰기 실패면 방금 만든 토큰을 바로 폐기). 토큰은 출력하지 않는다. 종료 코드 0 완료 · 3 DB·조직·구성원 없음 · 1 사용법·거부.
+
+### 11.4 콘솔 승인 화면
+
+§2.1의 `/company/console/approvals`·`/decide`. 결정은 C07 `decide_approval` 그대로(관리자만, 요청자 본인은 `self_denied`, 만료는 `expired`, 두 번째 결정은 `not_pending`) — "다른 관리자만 결정" 규칙의 강제는 DB(008 트리거·함수)이고 화면은 본인 요청에 폼을 내지 않을 뿐이다. 옛 Python 콘솔에는 이 경로가 없다(404). 기존 대시보드 HTML은 차분 시험 대상이라 링크를 더하지 않았다.
+
+### 11.5 마이그레이션·정책 묶음
+
+- **025** (`oaos-applied-with: 11`): D-DB1·D-DB2(§8).
+- **026** (`oaos-applied-with: 11`): 토큰 테이블·`governance_*` 함수·`governance_authorize`·`governance_request_approval`·`tool_policy_seeds()`. 기본 정책 묶음(`install_default_policies`)에 도구 액션 28개를 더한다(ADR 0001 §3.3): 읽기 10개 `allow`(`tool.file.read_file`, `tool.file.search_files`, `tool.web.web_search`, `tool.web.web_extract`, `tool.session_search.session_search`, `tool.skills.skills_list`, `tool.skills.skill_view`, `tool.todo.todo_list`, `tool.clarify.clarify`, `tool.vision.vision_analyze`), 쓰기·외부 전송·실행 13개 `approval`(`tool.file.write_file`, `tool.file.patch`, `tool.terminal.terminal`, `tool.terminal.process_manage`, `tool.code_execution.execute_code`, `tool.delegation.delegate_task`, `tool.memory.memory`, `tool.skills.skill_manage`, `tool.browser-cdp.browser_cdp`, `tool.browser-use.browser_exec`, `tool.computer_use.computer_use`, `tool.image_gen.image_generate`, `tool.tts.text_to_speech`), 관리·자격·무인 실행 5개 `deny`(`tool.browser.browser_vault`, `tool.connections.manage_connections`, `tool.catalog.manage_catalog`, `tool.discord_admin.discord_admin`, `tool.cronjob.cronjob_manage`). 도구 이름·toolset은 Hermes 0.23.4 도구 레지스트리(`registry.register`)에서 확인했다. 목록에 없는 도구와 **모든 MCP 도구는 기본 거부**이고, 조직이 `set_policy`(policy.change 승인 필요)로 더한다. 이미 C07 묶음을 설치한 조직에는 026이 한 번 소유자 경로로 넣고 규칙마다 감사 행(`migration_026_seed`)을 남긴다(015의 `llm.billing.usage` 방식). C07 read-back의 묶음 개수 단언은 026 적용 여부에 따라 9 또는 9+28을 정확히 확인한다.
+- `db-definers.sql`이 `governance_*` 정의자 함수를 `oaos_company_definer`로 넘긴다. 콘솔 정의자 16개 단언(`company-c10-smoke.sh`)은 그대로다.
+
+### 11.6 시험
+
+| 시험 | 내용 | 결과(2026-12-03) |
+|---|---|---|
+| 단위 `cargo test -p oaos-company` | 검증기, 민감 키(015 규칙), 감사 요약 한도, 맥락 다이제스트, ADR 메시지, 실패=거부(400·401·403·404·405·503), 소켓 경로·0600·0700 디렉터리·비소켓 파일 거부·낡은 소켓 교체, 토큰 파일 0600·교체·심볼릭 링크 거부 | 통과 |
+| `bootstrap/tests/company-governance-smoke.sh`(`pg_virtualenv`, 바이너리 필요) | 소유자 경로 마이그레이션·정의자 이전, `c18-readback.sql`(실행 역할) + 권한 회귀 시 실패, D-DB1/D-DB2, 토큰 명령, API 거부·대기·허용·만료·1회 소비·다이제스트/target 바인딩·다른 관리자 콘솔 결정(본인·구성원·CSRF 거부)·토큰 폐기·소켓 0600·TCP 404·DB 중단 503·중지 후 무응답, `/route`·`/audit`, 플러그인 훅(모의 Hermes 컨텍스트, 실제 API)·소켓 없을 때 차단·60초 캐시, 해시 고정 설치·변조 거부 | 통과 |
+| `editions/company/readback/c18-readback.sql` | SQL 계약(토큰·ACTOR·묶음·JIT·만료·감사) — 합성 고정값, 롤백 | 스모크에서 통과 |
+| 차분 `company-service-diff.sh` | D-DB1(두 구현 모두 앞 코드 거부)·D-DB2(코드 요청 ID가 감사와 이어짐) 단언 추가 | 통과 |
+| 실제 Hermes 0.23.4 로더 | 임시 `HERMES_HOME`에 해시 고정 설치·`plugins.enabled` → `discover_plugins` → `pre_tool_call` 차단(소켓 없음)·`llm_request` 교체 | 수동 확인(CI 밖) |
+
+**남은 연결(§10)**: `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`. 단계 이름 문법이 `c01`~`c17`로 공용 셸(`bootstrap/lib/common.sh`)·`evidence.py`·Apache-2.0 `oaos` 상태 크레이트에 고정되어 있어 C18을 더하려면 그 셋을 함께 넓혀야 한다. 이 PR은 마이그레이션(C10부터 적용)과 read-back SQL·스모크까지 하고 단계 연결은 다음 PR로 남긴다(company-plan C18).

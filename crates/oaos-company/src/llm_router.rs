@@ -8,8 +8,9 @@
 //! without changing the owner/assistant context, and a usage-billing model is never called
 //! without an approved positive cap. Credentials are absent: the caller's `call` resolves them.
 //!
-//! No service route calls it yet: the runtime entry point is the ADR 0001 governance API
-//! (R3-c). Until then only the unit tests use it.
+//! The ADR 0001 governance API (`/company/api/v1/route`, R3-c) re-checks the database decision
+//! with [`Model::usable`]; the fallback [`Router`] waits for the LLM gateway (ADR 0001 R4) and
+//! until then only the unit tests use it.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::HashMap;

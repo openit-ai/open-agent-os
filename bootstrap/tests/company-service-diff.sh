@@ -429,6 +429,12 @@ compare c10
 grep -q '^Set-Cookie: oaos_company_session=<token>; Path=/company; HttpOnly; SameSite=Strict; Max-Age=28800; Secure$' \
   "$temp_root/c10.rs/transcript" || fail 'Secure session cookie outside test mode'
 grep -q "^setup|complete$" "$temp_root/c10.rs/db" || fail 'G10 completed in the run'
+# D-DB1 (migration 025): a re-issued login code supersedes the earlier one on both paths.
+for impl in py rs; do
+  grep -qx 'stale login code status 0' "$temp_root/c10.$impl/known" || fail "D-DB1: $impl accepted a superseded login code"
+done
+# D-DB2 (migration 025): every login code row carries the request ID its issuing call set.
+grep -q '^code request ids in audit|[1-9]' "$temp_root/c10.rs/db" || fail 'D-DB2: login code request IDs join audit rows'
 [[ $(grep -c "set_config('company.request_id', '<uuid>', false)" "$temp_root/c10.rs/sql") -ge 50 ]] ||
   fail 'request id set on every console connection'
 # Database unavailable, Project API unavailable, test-mode cookie and startup failures.

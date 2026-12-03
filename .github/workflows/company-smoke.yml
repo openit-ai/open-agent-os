@@ -100,6 +100,14 @@ jobs:
           OAOS_COMPANY_BIN=$PWD/target/release/oaos-company \
             pg_virtualenv bash -e -o pipefail bootstrap/tests/company-service-diff.sh
 
+      - name: Governance API and oaos-governance plugin (ADR 0001 R1/R2, binary only)
+        # docs/spec/company-service.md §11: migrations 025/026, the C18 read-back SQL, token
+        # commands, the unix-socket API (deny/pending/allow/expiry/single use/different
+        # administrator/revocation/fail-closed) and the plugin hooks against the real API.
+        run: |
+          OAOS_SMOKE_SUITE=company-governance-smoke SMOKE_OAOS_COMPANY_BIN=$RUNNER_TEMP/oaos-company \
+            pg_virtualenv bash -e -o pipefail bootstrap/tests/company-governance-smoke.sh
+
       - name: The binary path ran (call log)
         run: |
           log=$RUNNER_TEMP/company-calls.log
@@ -107,9 +115,13 @@ jobs:
           for call in 'company-c05-smoke vault ensure-key' 'company-c05-smoke vault check-key' \
                       'company-c05-smoke vault check-usage' 'company-c05-smoke vault rotate' \
                       'company-c17-smoke vault ensure-key' 'company-c17-smoke vault check-backup' \
-                      'project-to-company-migrate-smoke migrate project-to-company'; do
+                      'project-to-company-migrate-smoke migrate project-to-company' \
+                      'company-governance-smoke governance issue' \
+                      'company-governance-smoke governance revoke' \
+                      'company-governance-smoke governance list'; do
             grep -q "^$call " "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
           done
-          for call in 'company-c09-smoke serve --stage c09' 'company-c10-smoke serve'; do
+          for call in 'company-c09-smoke serve --stage c09' 'company-c10-smoke serve' \
+                      'company-governance-smoke serve'; do
             grep -qx "$call" "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
           done
