@@ -82,6 +82,8 @@
 
 공급자 c11 `slack`, c12 `notion`, c13 `google_workspace`, c14 `microsoft_365`. 의존: Slack c01–c07, Notion c01–c08, GWS·M365 c01–c06. 관리자 문맥(유지보수 경로로 단일 조직의 가장 오래된 활성 관리자) → §3.3(7) → 상태(`OAOS_COMPANY_<P>_STATE` 또는 DB, 기본 `skip`) → `skip`: `set_integration_state(…,'skip','not_selected')` → 선택: 작업공간 ID, (GWS·M365) HTTPS 리디렉트·읽기 전용 범위, (M365) 테넌트 → `set_integration_state(selected)`(`conflict`면 3) → `configure_integration_app` → 키를 `env-key.py`로 `.env`에(없으면 3).
 
+read-back의 외부 왕복 행(`integration`/`external_roundtrip`, 공급자별)은 R5(ADR 0001, 2026-12-03)부터 콘솔이 쓴다: C11은 `/company/slack/events`가 서명 확인·구성원 라우팅 뒤, C13·C14는 `/company/oauth/callback`이 코드 교환·사용자 정보 왕복 뒤([서비스 명세 §14](company-service.md)). 단계 표·검증 표 자체는 바뀌지 않았다.
+
 ### 4.2 C18 런타임 거버넌스 (새 단계)
 
 1. §3.2 `company_stage_ready c18 c07 c10`.

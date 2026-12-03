@@ -851,6 +851,8 @@ fn route_get(path: &str) -> Route {
 struct Ctx<'a> {
     rid: String,
     incoming: &'a Incoming,
+    /// The request target (path and query), for the OAuth routes (R5).
+    url: String,
 }
 
 impl Ctx<'_> {
@@ -927,7 +929,12 @@ impl Console {
         let ctx = Ctx {
             rid: super::util::uuid4().unwrap_or_default(),
             incoming: &incoming,
+            url: request.url().to_owned(),
         };
+        // ADR 0001 R5: the Slack Events API posts JSON signed by Slack, not a console form.
+        if incoming.method == "POST" && incoming.path == super::slack::EVENTS_PATH {
+            return super::slack::handle(&self.env, &self.db, &ctx.rid, request);
+        }
         match incoming.method.as_str() {
             "GET" => self.get(&ctx),
             "POST" => self.post(&ctx, request),
@@ -936,6 +943,11 @@ impl Console {
     }
 
     fn get(&self, ctx: &Ctx) -> Reply {
+        match ctx.incoming.path.as_str() {
+            super::oauth::START_PATH => return self.oauth_start(ctx),
+            super::oauth::CALLBACK_PATH => return self.oauth_callback(ctx),
+            _ => {}
+        }
         match route_get(&ctx.incoming.path) {
             Route::Health => typed(200, "text/plain; charset=utf-8", b"ok\n".to_vec()),
             Route::Setup => match self.get_setup(ctx) {
@@ -1464,6 +1476,280 @@ impl Console {
         }
         self.revoke_session(&ctx.rid, &sha256_hex(&ctx.cookie()))?;
         Ok(redirect(LOGIN_PATH, Some(clear_cookie())))
+    }
+}
+
+// --- ADR 0001 R5: member OAuth delegation (docs/spec/company-service.md §14.1) -------------
+
+fn query_value(url: &str, name: &str) -> String {
+    let query = url.split_once('?').map_or("", |(_, q)| q);
+    form_urlencoded::parse(query.as_bytes())
+        .filter(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
+        .last()
+        .unwrap_or_default()
+}
+
+fn oauth_page(status: u16, message: &str) -> Reply {
+    html(
+        status,
+        page(
+            "연동 연결",
+            &format!(
+                "<h1>연동 연결</h1>{}<p><a href=\"{CONSOLE_PATH}\">콘솔로 돌아가기</a></p>",
+                notice(message)
+            ),
+            None,
+        ),
+    )
+}
+
+impl Console {
+    fn callback_uri(&self) -> String {
+        let origin = self
+            .env
+            .get("OAOS_COMPANY_HTTPS_ORIGIN")
+            .map_or("", |o| o.trim_end_matches('/'));
+        format!("{origin}{}", super::oauth::CALLBACK_PATH)
+    }
+
+    /// `GET /company/oauth/start?provider=`: a signed, session-bound state and the provider's
+    /// consent URL (303).
+    fn oauth_start(&self, ctx: &Ctx) -> Reply {
+        use super::oauth;
+        let Some(session) = self.session(ctx, false, None) else {
+            return redirect(LOGIN_PATH, None);
+        };
+        let provider = query_value(&ctx.url, "provider");
+        if !matches!(provider.as_str(), "google_workspace" | "microsoft_365") {
+            return oauth_page(400, "연결할 서비스가 올바르지 않습니다.");
+        }
+        let Ok(secret) = self.secret() else {
+            return oauth_page(503, "콘솔 설정을 확인할 수 없습니다.");
+        };
+        let Some((_workspace, tenant, redirect_uri, scopes)) = oauth::app(
+            &self.db,
+            &ctx.rid,
+            &session.org_id,
+            &session.member_id,
+            &provider,
+        ) else {
+            return oauth_page(409, "조직이 이 서비스를 선택하지 않았거나 앱이 없습니다.");
+        };
+        if redirect_uri != self.callback_uri() {
+            return oauth_page(409, "조직 앱의 redirect URI가 이 콘솔 주소와 다릅니다.");
+        }
+        let Some(conf) = oauth::provider_conf(&self.env, &provider, &tenant) else {
+            return oauth_page(503, "조직 앱의 OAuth 설정이 없습니다.");
+        };
+        let Some(nonce) = oauth::new_nonce() else {
+            return oauth_page(503, "요청을 처리할 수 없습니다.");
+        };
+        let session_hash = sha256_hex(&ctx.cookie());
+        let started = self
+            .psql(
+                &ctx.rid,
+                &["SELECT decision FROM company.runtime_oauth_begin(:'session', :'provider', :'state')"],
+                &[
+                    ("session", &session_hash),
+                    ("provider", &provider),
+                    ("state", &sha256_hex(&nonce)),
+                ],
+            )
+            .ok()
+            .and_then(|r| output(r).first().map(|row| field(row, 0)));
+        match started.as_deref() {
+            Some("started") => {}
+            Some("too_many") => {
+                return oauth_page(
+                    429,
+                    "진행 중인 연결 요청이 많습니다. 잠시 뒤 다시 시도하세요.",
+                );
+            }
+            Some("not_selected") => {
+                return oauth_page(409, "조직이 이 서비스를 선택하지 않았습니다.");
+            }
+            _ => return oauth_page(503, "요청을 처리할 수 없습니다."),
+        }
+        let state = oauth::make_state(
+            &secret,
+            &nonce,
+            oauth::now() + oauth::STATE_TTL,
+            conf.code,
+            &session_hash,
+        );
+        let (_verifier, challenge) = oauth::pkce(&secret, &nonce);
+        let scope = oauth::consent_scopes(&provider, &scopes).join(" ");
+        let mut params: Vec<(&str, &str)> = vec![
+            ("response_type", "code"),
+            ("client_id", conf.client_id.as_str()),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("scope", scope.as_str()),
+            ("state", state.as_str()),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+        ];
+        if provider == "google_workspace" {
+            params.extend([("access_type", "offline"), ("prompt", "consent")]);
+        } else {
+            params.push(("response_mode", "query"));
+        }
+        let query = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(params)
+            .finish();
+        let separator = if conf.authorize_url.contains('?') {
+            '&'
+        } else {
+            '?'
+        };
+        redirect(&format!("{}{separator}{query}", conf.authorize_url), None)
+    }
+
+    /// `GET /company/oauth/callback`: state → code exchange → user info round trip → the
+    /// member's own Vault row + delegation → `integration/external_roundtrip`.
+    fn oauth_callback(&self, ctx: &Ctx) -> Reply {
+        use super::oauth;
+        let Some(session) = self.session(ctx, false, None) else {
+            // The session cookie is SameSite=Strict: a browser does not send it on the
+            // provider's cross-site redirect. One same-site navigation from this page does.
+            if query_value(&ctx.url, "resume") == "1" {
+                return redirect(LOGIN_PATH, None);
+            }
+            let target = format!(
+                "{}{}resume=1",
+                ctx.url,
+                if ctx.url.contains('?') { '&' } else { '?' }
+            );
+            let target = escape(&target);
+            let mut reply = html(
+                200,
+                page(
+                    "연동 연결",
+                    &format!(
+                        "<p>연결을 마무리하는 중입니다.</p><p><a href=\"{target}\">계속</a></p>"
+                    ),
+                    None,
+                ),
+            );
+            reply
+                .headers
+                .push(("Refresh".to_owned(), format!("0;url={target}")));
+            return reply;
+        };
+        let (org, member) = (session.org_id.clone(), session.member_id.clone());
+        let Ok(secret) = self.secret() else {
+            return oauth_page(503, "콘솔 설정을 확인할 수 없습니다.");
+        };
+        let session_hash = sha256_hex(&ctx.cookie());
+        let state = query_value(&ctx.url, "state");
+        let (nonce, provider) =
+            match oauth::check_state(&secret, &state, &session_hash, oauth::now()) {
+                Ok(found) => found,
+                Err(_) => {
+                    return oauth_page(
+                        400,
+                        "연결 요청이 올바르지 않거나 만료되었습니다. 다시 시작하세요.",
+                    );
+                }
+            };
+        let consumed = self
+            .psql(
+                &ctx.rid,
+                &["SELECT decision, org_id, member_id FROM company.runtime_oauth_consume(:'session', :'provider', :'state')"],
+                &[
+                    ("session", &session_hash),
+                    ("provider", provider),
+                    ("state", &sha256_hex(&nonce)),
+                ],
+            )
+            .ok()
+            .and_then(|r| output(r).first().cloned());
+        let Some(row) = consumed else {
+            return oauth_page(503, "요청을 처리할 수 없습니다.");
+        };
+        if field(&row, 0) != "consumed" || field(&row, 1) != org || field(&row, 2) != member {
+            return oauth_page(
+                400,
+                "연결 요청이 이미 쓰였거나 만료되었습니다. 다시 시작하세요.",
+            );
+        }
+        let fail = |status: u16, reason: &str, message: &str| {
+            oauth::audit(
+                &self.db,
+                &ctx.rid,
+                &org,
+                &member,
+                "oauth_failed",
+                provider,
+                "deny",
+                reason,
+                &serde_json::json!({"provider": provider}),
+            );
+            oauth_page(status, message)
+        };
+        if !query_value(&ctx.url, "error").is_empty() {
+            return fail(400, "consent_denied", "공급자 동의가 완료되지 않았습니다.");
+        }
+        let code = query_value(&ctx.url, "code");
+        if code.is_empty() || code.len() > 4096 || code.chars().any(char::is_control) {
+            return fail(400, "code_missing", "공급자 응답이 올바르지 않습니다.");
+        }
+        let Some((workspace, tenant, redirect_uri, scopes)) =
+            oauth::app(&self.db, &ctx.rid, &org, &member, provider)
+        else {
+            return fail(
+                409,
+                "not_selected",
+                "조직이 이 서비스를 선택하지 않았습니다.",
+            );
+        };
+        let Some(conf) = oauth::provider_conf(&self.env, provider, &tenant) else {
+            return fail(503, "not_configured", "조직 앱의 OAuth 설정이 없습니다.");
+        };
+        let (verifier, _challenge) = oauth::pkce(&secret, &nonce);
+        let Some(tokens) = oauth::exchange(&conf, &code, &redirect_uri, &verifier) else {
+            return fail(502, "token_exchange", "공급자에서 토큰을 받지 못했습니다.");
+        };
+        let Some((subject, hd)) = oauth::userinfo(&conf, &tokens.access_token) else {
+            return fail(502, "userinfo", "공급자 계정을 확인하지 못했습니다.");
+        };
+        if provider == "google_workspace" && hd.as_deref() != Some(workspace.as_str()) {
+            return fail(403, "workspace_mismatch", "조직 Workspace 계정이 아닙니다.");
+        }
+        let Some(sealed) = oauth::seal(&self.env, &tokens, &org, &member, provider) else {
+            return fail(503, "vault_key", "Vault 키를 확인할 수 없습니다.");
+        };
+        match oauth::store(
+            &self.db, &ctx.rid, &org, &member, provider, &sealed, &subject, &workspace, &scopes,
+        ) {
+            Ok(decision) if decision == "created" => {}
+            Ok(decision) => {
+                return fail(
+                    409,
+                    &decision,
+                    "이 계정은 다른 구성원에게 이미 연결되어 있거나 연결할 수 없습니다.",
+                );
+            }
+            Err(reason) => return fail(503, reason, "자격을 저장하지 못했습니다."),
+        }
+        oauth::audit(
+            &self.db,
+            &ctx.rid,
+            &org,
+            &member,
+            "external_roundtrip",
+            provider,
+            "allow",
+            "oauth_callback",
+            &serde_json::json!({
+                "provider": provider,
+                "subject": oauth::subject_hash(&subject),
+                "scopes": scopes.len(),
+                "refresh": tokens.refresh_token.is_some(),
+                "round_trip": "userinfo",
+            }),
+        );
+        redirect(CONSOLE_PATH, None)
     }
 }
 

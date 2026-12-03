@@ -346,12 +346,15 @@ pub fn exportable(plaintext: &[u8], now: i64, max_ttl: i64) -> Option<(String, i
 }
 
 /// Envelopes as rows: (provider, key version, ciphertext hex, nonce hex).
+/// (provider, key version, ciphertext hex, nonce hex, secret id)
+type Envelope = (String, i64, String, String, String);
+
 fn member_envelopes(
     db: &Db,
     request_id: &str,
     org: &str,
     member: &str,
-) -> Result<Vec<(String, i64, String, String)>, ()> {
+) -> Result<Vec<Envelope>, ()> {
     let results = db
         .run(
             Some(request_id),
@@ -359,7 +362,7 @@ fn member_envelopes(
                 "SELECT set_config('company.org_id', :'org', false), \
                  set_config('company.member_id', :'member', false)",
                 "SELECT s.provider, s.key_version, encode(s.ciphertext, 'hex'), \
-                 encode(s.nonce, 'hex') FROM company.secrets s \
+                 encode(s.nonce, 'hex'), s.id FROM company.secrets s \
                  WHERE s.state = 'active' AND s.owner_id = :'member'::uuid \
                  AND s.purpose = 'oauth_delegation' AND EXISTS (SELECT 1 \
                  FROM company.integration_delegations d WHERE d.org_id = s.org_id \
@@ -373,18 +376,29 @@ fn member_envelopes(
     let mut out = Vec::new();
     for row in last_rows(results) {
         let version = cell(&row, 1).parse::<i64>().map_err(|_| ())?;
-        out.push((cell(&row, 0), version, cell(&row, 2), cell(&row, 3)));
+        out.push((
+            cell(&row, 0),
+            version,
+            cell(&row, 2),
+            cell(&row, 3),
+            cell(&row, 4),
+        ));
     }
     Ok(out)
 }
 
-/// The member's exportable credentials, opened with the member's own binding.
+/// The member's exportable credentials, opened with the member's own binding. With `renew`
+/// (the sync, never the read-back), an expired or expiring access token whose envelope holds a
+/// refresh token is renewed at the provider (R5 OAuth client settings) and the member's Vault
+/// row rotated, so the profile again gets a fresh short-lived token; the refresh token itself
+/// stays in the Vault.
 fn member_credentials(
     settings: &Settings,
     db: &Db,
     request_id: &str,
     row: &ProfileRow,
     now: i64,
+    renew: bool,
 ) -> Result<Vec<Credential>, ()> {
     let envelopes = member_envelopes(db, request_id, &row.org, &row.member)?;
     if envelopes.is_empty() {
@@ -392,7 +406,7 @@ fn member_credentials(
     }
     let keys = crate::vault::load_keys(settings.env_file.as_bytes()).map_err(|_| ())?;
     let mut out: Vec<Credential> = Vec::new();
-    for (provider, version, ciphertext, nonce) in envelopes {
+    for (provider, version, ciphertext, nonce, secret_id) in envelopes {
         let (Some(key), Some(ciphertext), Some(nonce)) = (
             keys.get(&version),
             hex_decode(&ciphertext),
@@ -409,6 +423,13 @@ fn member_credentials(
         ) else {
             continue;
         };
+        let plaintext = match exportable(&plaintext, now, settings.max_ttl) {
+            None if renew => renewed(
+                settings, db, request_id, row, &provider, &secret_id, &plaintext, now,
+            )
+            .unwrap_or(plaintext),
+            _ => plaintext,
+        };
         if let Some((access_token, expires_at)) = exportable(&plaintext, now, settings.max_ttl)
             && env_name_part(&provider).is_some()
         {
@@ -420,6 +441,54 @@ fn member_credentials(
         }
     }
     Ok(out)
+}
+
+/// Renew an expiring access token with the envelope's refresh token and rotate the Vault row
+/// (`rotate_personal_secret` in the member's session). Returns the new plaintext.
+#[allow(clippy::too_many_arguments)]
+fn renewed(
+    settings: &Settings,
+    db: &Db,
+    request_id: &str,
+    row: &ProfileRow,
+    provider: &str,
+    secret_id: &str,
+    plaintext: &[u8],
+    now: i64,
+) -> Option<Vec<u8>> {
+    use super::oauth;
+    let value: Value = serde_json::from_slice(plaintext).ok()?;
+    let refresh_token = value.get("refresh_token")?.as_str()?;
+    let expires_at = value.get("expires_at").and_then(Value::as_i64).unwrap_or(0);
+    if refresh_token.is_empty() || expires_at - now >= MIN_REMAINING {
+        return None;
+    }
+    let (_workspace, tenant, _redirect, _scopes) =
+        oauth::app(db, request_id, &row.org, &row.member, provider)?;
+    let conf = oauth::provider_conf(&settings.env, provider, &tenant)?;
+    let tokens = oauth::refresh(&conf, refresh_token)?;
+    let sealed = oauth::seal(&settings.env, &tokens, &row.org, &row.member, provider)?;
+    let version = sealed.2.to_string();
+    let results = db
+        .run(
+            Some(request_id),
+            &[
+                oauth::SESSION_CONTEXT,
+                "SELECT decision FROM company.rotate_personal_secret(:'secret'::uuid, \
+                 decode(:'ct', 'hex'), decode(:'nonce', 'hex'), :'version'::integer)",
+            ],
+            &[
+                ("org", &row.org),
+                ("member", &row.member),
+                ("secret", secret_id),
+                ("ct", &sealed.0),
+                ("nonce", &sealed.1),
+                ("version", &version),
+            ],
+        )
+        .ok()?;
+    (last_rows(results).first().map(|r| cell(r, 0)).as_deref() == Some("rotated"))
+        .then(|| tokens.plaintext())
 }
 
 // --- profile .env managed block -----------------------------------------------------------
@@ -1157,7 +1226,7 @@ fn sync(settings: &Settings, db: &Db, request_id: &str) -> i32 {
         }
         let dir = settings.profile_dir(&row.profile);
         let credentials = if row.assistant_active {
-            match member_credentials(settings, db, request_id, row, now) {
+            match member_credentials(settings, db, request_id, row, now, true) {
                 Ok(c) => c,
                 Err(()) => return blocked_db(),
             }
@@ -1213,7 +1282,7 @@ fn check(settings: &Settings, db: &Db, request_id: &str) -> i32 {
     // Every live member's exportable tokens, to look for them in other members' files.
     let mut tokens: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in rows.iter().filter(|r| r.live() && r.assistant_active) {
-        let Ok(creds) = member_credentials(settings, db, request_id, row, now) else {
+        let Ok(creds) = member_credentials(settings, db, request_id, row, now, false) else {
             return blocked_db();
         };
         tokens.insert(
