@@ -170,7 +170,8 @@ scenario() {
   step dry-c03 install --stage c03 --dry-run
   step dry-c18 install --stage c18 --dry-run
   step dry-c19 install --stage c19 --dry-run
-  step bad-stage install --stage c20
+  step dry-c20 install --stage c20 --dry-run
+  step bad-stage install --stage c21
   step bad-twice install --stage c03 --stage c04
   step verify-usage verify --phase c01
   step verify-help verify --help
@@ -289,6 +290,6 @@ rs_path=$(evidence_run "$bin" evidence) || fail 'oaos-company evidence'
 cmp "$py_path" "$rs_path" || { diff -u "$py_path" "$rs_path" >&2 || true; fail 'evidence JSON differs between evidence.py and oaos-company evidence'; }
 [[ $(stat -c %a "$rs_path") == 600 ]] || fail 'evidence file mode'
 ! grep -Fq 'xoxb-secret-value-123' "$rs_path" || fail 'secret reached the evidence JSON'
-code=0; "$bin" evidence c20 0 a b "$ev/out" >/dev/null 2>&1 || code=$?
+code=0; "$bin" evidence c21 0 a b "$ev/out" >/dev/null 2>&1 || code=$?
 [[ $code == 2 ]] || fail 'evidence usage exit code'
 printf 'PASS: evidence JSON is byte-identical between evidence.py and oaos-company evidence (redaction, rows, rollback reference, state, CRLF, Unicode, control characters)\n'

@@ -104,7 +104,7 @@ jobs:
 
       - name: Differential test — Company installer and read-back, Shell vs oaos-company (same scenario, fresh databases)
         # docs/spec/company-stages.md §10: stdout, stderr, exit codes, state, evidence JSON and the
-        # external calls of 41 steps, then evidence.py vs `oaos-company evidence` byte for byte.
+        # external calls of 42 steps, then evidence.py vs `oaos-company evidence` byte for byte.
         run: |
           OAOS_COMPANY_BIN=$PWD/target/release/oaos-company \
             pg_virtualenv bash -e -o pipefail bootstrap/tests/company-stages-diff.sh
@@ -125,6 +125,14 @@ jobs:
           OAOS_SMOKE_SUITE=company-c19-smoke SMOKE_OAOS_COMPANY_BIN=$RUNNER_TEMP/oaos-company \
             pg_virtualenv bash -e -o pipefail bootstrap/tests/company-c19-smoke.sh
 
+      - name: LLM gateway (ADR 0001 R4, binary only)
+        # docs/spec/company-service.md §13: default, premium, fallback and billing-approval
+        # paths against local fake providers, the plugin middleware end to end, member profiles
+        # on the gateway, and the C20 stage on both paths.
+        run: |
+          OAOS_SMOKE_SUITE=company-c20-smoke SMOKE_OAOS_COMPANY_BIN=$RUNNER_TEMP/oaos-company \
+            pg_virtualenv bash -e -o pipefail bootstrap/tests/company-c20-smoke.sh
+
       - name: The binary path ran (call log)
         run: |
           log=$RUNNER_TEMP/company-calls.log
@@ -137,14 +145,15 @@ jobs:
                       'company-governance-smoke governance revoke' \
                       'company-governance-smoke governance list' \
                       'company-c19-smoke profile provision' 'company-c19-smoke profile sync' \
-                      'company-c19-smoke profile check' 'company-c19-smoke profile revoke'; do
+                      'company-c19-smoke profile check' 'company-c19-smoke profile revoke' \
+                      'company-c20-smoke profile provision'; do
             grep -q "^$call " "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
           done
           # R3-d: install.sh, company-verify.sh and migrate.sh delegated to the binary.
           for suite in company-smoke company-c02-smoke company-adapters-smoke company-c03-smoke \
                        company-c04-smoke company-c05-smoke company-c06-smoke company-c07-smoke \
                        company-c08-smoke company-c09-smoke company-c10-smoke company-c16-smoke \
-                       company-c17-smoke company-governance-smoke company-c19-smoke; do
+                       company-c17-smoke company-governance-smoke company-c19-smoke company-c20-smoke; do
             for call in 'install --stage' 'verify --phase'; do
               grep -q "^$suite $call " "$log" || { echo "no '$suite $call' call through oaos-company"; exit 1; }
             done
@@ -153,6 +162,6 @@ jobs:
             grep -q "^$suite migrate schema" "$log" || { echo "no '$suite migrate schema' call through oaos-company"; exit 1; }
           done
           for call in 'company-c09-smoke serve --stage c09' 'company-c10-smoke serve' \
-                      'company-governance-smoke serve'; do
+                      'company-governance-smoke serve' 'company-c20-smoke llm-gateway'; do
             grep -qx "$call" "$log" || { echo "no '$call' call through oaos-company"; exit 1; }
           done

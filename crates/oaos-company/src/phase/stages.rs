@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Company edition: see LICENSE-COMPANY at the repository root.
-//! `editions/company/stages/c01.sh` … `c19.sh` and `adapters.sh`: each `company_<phase>_apply`
+//! `editions/company/stages/c01.sh` … `c20.sh` and `adapters.sh`: each `company_<phase>_apply`
 //! (Ok = applied, `Code(3)` = blocked, other = failed, `Die` = ERROR and exit 1). Messages,
 //! files, units and external calls are those of the Shell (docs/spec/company-stages.md §4).
 
@@ -2626,5 +2626,213 @@ pub fn c19(ctx: &Ctx) -> Res {
         "C19 provisioned {count} member profile(s): pinned oaos-governance, member-bound token file, gateway.profile_routes; profile sync timer enabled."
     ));
     ctx.info("Run the Hermes multiplexing gateway for these profiles on this account (not as hermes-gateway.service), let two members each use their assistant, then run the E read-back.");
+    Ok(())
+}
+
+// --- C20 -----------------------------------------------------------------------------------
+
+/// `company_c20_port`
+pub fn c20_port(ctx: &Ctx) -> String {
+    ctx.var("OAOS_COMPANY_LLM_GATEWAY_PORT")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "8766".to_owned())
+}
+/// `company_c20_url`
+pub fn c20_url(ctx: &Ctx) -> String {
+    format!("http://127.0.0.1:{}/v1", c20_port(ctx))
+}
+/// `company_c20_bin_ok`
+pub fn c20_bin_ok(ctx: &Ctx) -> bool {
+    let bin = c19_bin(ctx);
+    ctx::executable(&bin)
+        && ctx::is_file(&bin)
+        && ctx
+            .cmd(&bin)
+            .arg("help")
+            .capture()
+            .err_null()
+            .run()
+            .text()
+            .split('\n')
+            .any(|l| l == "  oaos-company llm-gateway")
+}
+/// `company_c20_health`
+pub fn c20_health(ctx: &Ctx) -> bool {
+    let body = ctx
+        .cmd("curl")
+        .args(["--silent", "--noproxy", "*", "--max-time", "5"])
+        .arg(format!("http://127.0.0.1:{}/health", c20_port(ctx)))
+        .capture()
+        .err_null()
+        .run();
+    body.ok() && strip_crlf(&body.text()) == "{\"status\":\"ok\"}"
+}
+/// `company_c20_upstreams_ok`
+fn c20_upstreams_ok(ctx: &Ctx, org: &str) -> bool {
+    let Some(providers) = maint_query(
+        ctx,
+        &format!(
+            "SELECT DISTINCT provider FROM company.llm_models
+     WHERE org_id = '{org}'::uuid AND state = 'active' ORDER BY 1"
+        ),
+    ) else {
+        return false;
+    };
+    let env = ctx::read_text(&common::env_file(ctx)).unwrap_or_default();
+    let mut any = false;
+    for provider in providers.split('\n').filter(|p| !p.is_empty()) {
+        let name: String = provider
+            .chars()
+            .map(|c| {
+                let c = c.to_ascii_uppercase();
+                if c.is_ascii_uppercase() || c.is_ascii_digit() {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let prefix = format!("OAOS_COMPANY_LLM_{name}_BASE_URL=");
+        if !env
+            .split('\n')
+            .any(|l| l.starts_with(&prefix) && l.len() > prefix.len())
+        {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+/// `company_c20_install_unit`
+fn c20_install_unit(ctx: &Ctx) -> bool {
+    let units = unit_dir(ctx);
+    let env = common::env_file(ctx);
+    if !ctx::install_dir(&units, 0o700) {
+        return false;
+    }
+    let service = format!("{units}/oaos-company-llm.service");
+    ctx::write_text(
+        &service,
+        &format!(
+            "[Unit]\nDescription=OAOS Company LLM gateway (loopback, member profiles)\nAfter=network-online.target\n\n[Service]\nType=simple\nEnvironmentFile={env}\nExecStart={} llm-gateway\nRestart=on-failure\nRestartSec=2\nUMask=0077\n{}\n\n[Install]\nWantedBy=default.target\n",
+            c19_bin(ctx),
+            common::job_unit_hardening(None).join("\n")
+        ),
+    );
+    ctx::chmod(&service, 0o600);
+    user_systemctl(ctx, &["daemon-reload"]).ok()
+        && ctx
+            .cmd("systemctl")
+            .args(["--user", "enable", "oaos-company-llm.service"])
+            .out_null()
+            .run()
+            .ok()
+        && ctx
+            .cmd("systemctl")
+            .args(["--user", "restart", "oaos-company-llm.service"])
+            .out_null()
+            .run()
+            .ok()
+}
+
+pub fn c20(ctx: &Ctx) -> Res {
+    let env = common::env_file(ctx);
+    let c16 = ctx.stage_status("c16");
+    if !(ctx.stage_status("c19") == "verified" && (c16 == "verified" || c16 == "SKIP")) {
+        return Err(blocked(
+            ctx,
+            "C20 BLOCKED: C19 must be verified and C16 verified or SKIP on E.",
+        ));
+    }
+    stage_ready(ctx, "c20", &[])?;
+    let Some((org, _admin)) = admin(ctx) else {
+        return Err(blocked(
+            ctx,
+            "C20 BLOCKED: a single organization with an active G10 administrator is required.",
+        ));
+    };
+    if !c20_bin_ok(ctx) {
+        return Err(blocked(
+            ctx,
+            "C20 BLOCKED: the console binary must provide oaos-company llm-gateway; rerun C10 with the current binary.",
+        ));
+    }
+    let Some(hermes_bin) = c19_hermes_bin(ctx).filter(|_| c19_hermes_ok(ctx)) else {
+        return Err(blocked(
+            ctx,
+            "C20 BLOCKED: the Hermes CLI and its home (OAOS_COMPANY_HERMES_BIN, OAOS_COMPANY_HERMES_HOME) are required on this account.",
+        ));
+    };
+    let port = c20_port(ctx);
+    if !port
+        .parse::<u32>()
+        .is_ok_and(|p| (1024..=65535).contains(&p))
+        || !port.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(blocked(
+            ctx,
+            "C20 BLOCKED: OAOS_COMPANY_LLM_GATEWAY_PORT must be a TCP port from 1024 to 65535.",
+        ));
+    }
+    common::stage_migrate(ctx, "c20", 11)?;
+    if !c20_upstreams_ok(ctx, &org) {
+        return Err(blocked(
+            ctx,
+            "C20 BLOCKED: every routed provider needs OAOS_COMPANY_LLM_<PROVIDER>_BASE_URL in the Company EnvironmentFile.",
+        ));
+    }
+    if !(put_env(ctx, &env, "OAOS_COMPANY_LLM_GATEWAY_PORT", &port)
+        && put_env(ctx, &env, "OAOS_COMPANY_LLM_GATEWAY_URL", &c20_url(ctx)))
+    {
+        return Err(failed(ctx, "C20 gateway settings could not be written."));
+    }
+    if !c20_install_unit(ctx) {
+        return Err(failed(ctx, "C20 LLM gateway unit could not be started."));
+    }
+    let mut waited = 0;
+    while !c20_health(ctx) && waited < 50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        waited += 1;
+    }
+    if !(common::unit_state(ctx, true, "is-active", "oaos-company-llm.service") == "active"
+        && c20_health(ctx))
+    {
+        return Err(failed(ctx, "C20 LLM gateway is not answering on loopback."));
+    }
+    if !c19_copy_plugin(ctx) {
+        return Err(failed(
+            ctx,
+            "C20 pinned oaos-governance plugin copy failed.",
+        ));
+    }
+    let Some(members) = maint_query(
+        ctx,
+        &format!(
+            "SELECT m.project_user_id FROM company.members m
+     WHERE m.org_id = '{org}'::uuid AND m.state = 'active' ORDER BY m.created_at, m.id"
+        ),
+    ) else {
+        return Err(failed(ctx, "C20 member list failed."));
+    };
+    let mut count = 0;
+    for member in members.split('\n').filter(|m| !m.is_empty()) {
+        if !ctx
+            .cmd(&c19_bin(ctx))
+            .args(["profile", "provision", &env, "--member", member])
+            .env("OAOS_COMPANY_PLUGIN_DIR", c19_plugin_dir(ctx))
+            .env("OAOS_COMPANY_HERMES_BIN", hermes_bin.clone())
+            .env("OAOS_COMPANY_HERMES_HOME", c19_hermes_home(ctx))
+            .out_null()
+            .run()
+            .ok()
+        {
+            return Err(failed(ctx, "C20 member profile provider update failed."));
+        }
+        count += 1;
+    }
+    ctx.info(&format!(
+        "C20 LLM gateway on 127.0.0.1:{port}; {count} member profile(s) use it as their model provider (no provider key in any profile)."
+    ));
+    ctx.info("Run one assistant turn per routed task, then run the E read-back.");
     Ok(())
 }

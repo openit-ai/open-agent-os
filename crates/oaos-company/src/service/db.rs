@@ -60,6 +60,7 @@ pub struct DbError;
 /// A row as psql prints it: one text value per column, NULL as `None`.
 pub type Row = Vec<Option<String>>;
 
+#[derive(Clone)]
 pub struct Db {
     /// `Err` when a variable has a value psql would also fail to use (bad port, …): every
     /// call then fails like the Python call, while health keeps answering.

@@ -44,61 +44,8 @@ cat > "$temp_root/bin/runuser" <<'MOCK'
 shift 3
 "$@"
 MOCK
-# Mock Hermes CLI: the commands oaos-company calls, with the documented effects on HERMES_HOME
-# (profiles/<name>/, the default profile's config, plugins.enabled). Calls are logged.
-cat > "$temp_root/bin/hermes" <<'MOCK'
-#!/usr/bin/env python3
-import json, os, re, sys
-home = os.environ['HERMES_HOME']
-args = sys.argv[1:]
-with open(os.path.join(home, 'calls.log'), 'a') as log:
-    log.write(' '.join(a if not a.startswith('[') else '<json>' for a in args) + '\n')
-if os.environ.get('MOCK_HERMES_FAIL') and os.environ['MOCK_HERMES_FAIL'] in ' '.join(args):
-    sys.exit(1)
-profile = None
-if args[:1] == ['-p']:
-    profile, args = args[1], args[2:]
-root = home if profile in (None, 'default') else os.path.join(home, 'profiles', profile)
-config = os.path.join(root, 'mock-config.json')
-def load():
-    return json.load(open(config)) if os.path.exists(config) else {}
-def walk(data, key):
-    for part in key.split('.'):
-        if not isinstance(data, dict):
-            return None
-        data = data.get(part)
-    return data
-if args[:2] == ['profile', 'create']:
-    name = args[2]
-    assert re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', name) and '--no-credentials' in args
-    path = os.path.join(home, 'profiles', name)
-    os.makedirs(path, mode=0o775)
-    os.chmod(path, 0o775)
-    fd = os.open(os.path.join(path, '.env'), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    os.write(fd, b'# Hermes profile environment\nHERMES_LANGUAGE=ko\n')
-    os.close(fd)
-elif args[:2] == ['config', 'get']:
-    print('hermes: noise before the value', file=sys.stderr)
-    print(json.dumps(walk(load(), args[2]) if walk(load(), args[2]) is not None else ([] if args[2].endswith('routes') else None)))
-elif args[:2] == ['config', 'set']:
-    data = load()
-    node = data
-    parts = args[2].split('.')
-    for part in parts[:-1]:
-        node = node.setdefault(part, {})
-    value = args[3]
-    node[parts[-1]] = json.loads(value) if value[:1] in '[{' else (value == 'true' if value in ('true', 'false') else value)
-    json.dump(data, open(config, 'w'))
-elif args[:2] == ['plugins', 'enable']:
-    assert profile and os.path.isdir(os.path.join(root, 'plugins', args[2]))
-    data = load()
-    enabled = data.setdefault('plugins', {}).setdefault('enabled', [])
-    if args[2] not in enabled:
-        enabled.append(args[2])
-    json.dump(data, open(config, 'w'))
-else:
-    sys.exit(2)
-MOCK
+# Mock Hermes CLI: the commands oaos-company calls (bootstrap/tests/fixtures/mock_hermes.py).
+install -m 700 "$repo_root/bootstrap/tests/fixtures/mock_hermes.py" "$temp_root/bin/hermes"
 chmod 700 "$temp_root/bin/"*
 export PATH="$temp_root/bin:$PATH" OAOS_NO_LOG_FILE=1 OAOS_BIN_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
 export PGHOST=localhost PGHOSTADDR=127.0.0.1 OAOS_COMPANY_PG_SOCKET_DIR=/tmp
