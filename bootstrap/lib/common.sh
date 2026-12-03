@@ -6,7 +6,7 @@ oaos_state_file() { printf '%s' "${OAOS_STATE_FILE:-$(oaos_home)/.oaos-install/s
 oaos_log_file() { printf '%s/.oaos/logs/%s-%s.log' "$(oaos_home)" "${OAOS_LOG_NAME:-install}" "$(date +%Y%m%d)"; }
 
 # Secret-like value patterns live in one place: `oaos redact` / `oaos scan-secrets`
-# (crates/oaos/src/secrets.rs). The sed fallback below is used only without a verified binary
+# (crates/oaos-shared/src/secrets.rs). The sed fallback below is used only without a verified binary
 # (or before oaos-bin.sh is loaded) and is compared with the binary by bootstrap/tests/secrets-diff.sh.
 redact() {
   local bin
@@ -163,7 +163,7 @@ PY
 stage_done() {
   local status
   status=$(stage_status "$1")
-  if [[ $1 =~ ^c(0[1-9]|1[0-7])$ ]]; then [[ $status == verified ]];
+  if [[ $1 =~ ^c(0[1-9]|1[0-8])$ ]]; then [[ $status == verified ]];
   else [[ $status == 'done' ]]; fi
 }
 
@@ -191,7 +191,7 @@ stage_mark() {
   local name=$1 status=$2 detail=${3:-} file tmp now edition stages
   edition=$(oaos_state_edition)
   stages=${OAOS_STAGES:-prep hermes llm telegram gateway wiki harness cron mail verify}
-  [[ $edition =~ ^[a-z]+$ && $stages =~ ^([a-z]+|c(0[1-9]|1[0-7]))(\ ([a-z]+|c(0[1-9]|1[0-7])))*$ ]] || die "Invalid edition stage configuration."
+  [[ $edition =~ ^[a-z]+$ && $stages =~ ^([a-z]+|c(0[1-9]|1[0-8]))(\ ([a-z]+|c(0[1-9]|1[0-8])))*$ ]] || die "Invalid edition stage configuration."
   [[ " $stages " == *" $name "* ]] || die 'Invalid stage name.'
   [[ ${OAOS_DRY_RUN:-0} != 1 ]] || die 'Internal error: state write during dry run.'
   [[ $status == pending || $status == 'done' || $status == applied || $status == verified || $status == SKIP || $status == blocked || $status == failed ]] || die 'Invalid state status.'

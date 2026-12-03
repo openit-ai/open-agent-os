@@ -188,7 +188,7 @@ if [[ ! -e $home/.oaos && ! -e $home/.oaos-install ]]; then
 elif ! platform_python >/dev/null 2>&1; then
   record 'Secret hygiene' FAIL 'Python 3 unavailable; secret scan not run'
 else
-  # One pattern list: oaos scan-secrets (crates/oaos/src/secrets.rs); Python only without the binary.
+  # One pattern list: oaos scan-secrets (crates/oaos-shared/src/secrets.rs); Python only without the binary.
   if ! hits=$(oaos_secret_scan --exclude backups --exclude cache "$(oaos_native_path "$home/.oaos")" "$(oaos_native_path "$home/.oaos-install")"); then
   hits=$(oaos_python - "$(oaos_native_path "$home/.oaos")" "$(oaos_native_path "$home/.oaos-install")" <<'PY'
 import pathlib, re, sys

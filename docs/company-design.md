@@ -119,7 +119,7 @@ bash editions/company/install.sh --status
 bash bootstrap/verify/company-verify.sh --phase cNN --read-back
 ```
 
-`--stage`는 `c01`~`c17` 중 하나를 받아 명시 의존성을 확인하고 실제 변경을 수행한다. 재실행은 이미 적용된 리소스를 조회한 뒤 부족한 것만 보충한다. 설치기 종료 코드 `0=선택한 설치 단계 모두 적용(applied; 검증 완료 아님)`, `3=게이트·선행 조건 차단`, `1=오류`다. 검증기 종료 코드 `0=필수 read-back·수동 확인 완료`, `3=필수 확인 대기`, `1=검사 실패`다. `--status`는 phase별 `pending/applied/verified/blocked/failed/SKIP`과 검증 시각을 읽기 전용으로 출력한다. Company 구현 시 공통 `stage_mark`의 허용 상태에 `applied/verified/SKIP`을 추가하고 단계 이름 검증에 `cNN`을 허용한다. `stage_done`은 Personal·Project의 `done`과 Company의 `verified`를 완료로 해석하며 선택 옵션의 `SKIP`은 별도 종료 상태로 기록한다. 기존 `done`을 Company에 기록하지 않고 실제 read-back PASS 후에만 `verified`로 승격한다. `applied`는 설치 성공일 뿐 완료가 아니다. 검증기는 `--phase cNN --read-back`으로 E의 DB·서비스·API를 직접 읽고 선택 S의 실서비스 왕복을 확인한다. read-back 실패나 필수 MANUAL 미완료는 `verified` 금지다. 비밀 원문은 명령 인수·표준 출력·로그·상태에 넣지 않는다.
+`--stage`는 `c01`~`c18` 중 하나를 받아 명시 의존성을 확인하고 실제 변경을 수행한다. 재실행은 이미 적용된 리소스를 조회한 뒤 부족한 것만 보충한다. 설치기 종료 코드 `0=선택한 설치 단계 모두 적용(applied; 검증 완료 아님)`, `3=게이트·선행 조건 차단`, `1=오류`다. 검증기 종료 코드 `0=필수 read-back·수동 확인 완료`, `3=필수 확인 대기`, `1=검사 실패`다. `--status`는 phase별 `pending/applied/verified/blocked/failed/SKIP`과 검증 시각을 읽기 전용으로 출력한다. Company 구현 시 공통 `stage_mark`의 허용 상태에 `applied/verified/SKIP`을 추가하고 단계 이름 검증에 `cNN`을 허용한다. `stage_done`은 Personal·Project의 `done`과 Company의 `verified`를 완료로 해석하며 선택 옵션의 `SKIP`은 별도 종료 상태로 기록한다. 기존 `done`을 Company에 기록하지 않고 실제 read-back PASS 후에만 `verified`로 승격한다. `applied`는 설치 성공일 뿐 완료가 아니다. 검증기는 `--phase cNN --read-back`으로 E의 DB·서비스·API를 직접 읽고 선택 S의 실서비스 왕복을 확인한다. read-back 실패나 필수 MANUAL 미완료는 `verified` 금지다. 비밀 원문은 명령 인수·표준 출력·로그·상태에 넣지 않는다.
 
 | Phase | 반드시 남길 실제 read-back 항목 |
 |---|---|

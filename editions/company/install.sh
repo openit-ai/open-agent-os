@@ -10,13 +10,13 @@ export OAOS_LOG_NAME=${OAOS_LOG_NAME:-company}
 . "$repo_root/bootstrap/lib/common.sh"
 
 stages=()
-for n in $(seq -w 1 17); do stages+=("c$n"); done
+for n in $(seq -w 1 18); do stages+=("c$n"); done
 export OAOS_STATE_EDITION=company OAOS_STAGES="${stages[*]}"
 
 usage() {
   cat <<'EOF'
 Usage: bash editions/company/install.sh --stage cNN [--dry-run] [--status] [--help]
-Stages: c01 through c17. All stages are implemented.
+Stages: c01 through c18. All stages are implemented.
 --status reads Company checkpoints without changing the system.
 --dry-run prints the selected stage plan without changing state or the system.
 Exit: 0 = selected stage applied; 3 = prerequisite/gate blocked; 1 = error.
@@ -31,7 +31,7 @@ while (($#)); do
   case $1 in
     --stage)
       (($# >= 2)) || { usage >&2; exit 1; }
-      [[ -z $selected && $2 =~ ^c(0[1-9]|1[0-7])$ ]] || { usage >&2; exit 1; }
+      [[ -z $selected && $2 =~ ^c(0[1-9]|1[0-8])$ ]] || { usage >&2; exit 1; }
       selected=$2; shift 2 ;;
     --status) show_status=1; shift ;;
     --dry-run) OAOS_DRY_RUN=1; shift ;;
@@ -80,6 +80,7 @@ company_phase_plan() {
     c09) printf '%s\n' 'C09 plan: require C01-C03 and C07 verified and C02 E host gates, check DB/RLS role, back up E DB, apply the console migration, install the loopback console service on the existing nginx /company/ path, then read back admin/member tabs, secret masking and service status. No changes made.' ;;
     c10) printf '%s\n' 'C10 plan: require C02, C03 and C09 verified and C02 E host gates, check DB/RLS role, back up E DB, apply the console migration through 011, install the console with the HTTPS G10 setup link, keep the console secret and Project API values in the Company EnvironmentFile, then read back the HTTPS G10 link through the local TLS path, the setup/login SQL contract before G10 completes, and a real administrator login with two mappings afterwards. No changes made.' ;;
     c17) printf '%s\n' 'C17 plan: require C01, C02, C10 and C15 verified and C16 verified or SKIP and C02 E host gates, check DB/RLS role, back up E DB, apply handover migration 012 and amendment 018, install the daily retention timer and run it once, create a verified backup, restore it and the newest vault key backup into a scratch database, re-run the assistant isolation, audit and ACL search read-backs there and record the measured recovery time (failing above the 4-hour RTO), confirm systemd and reboot survival, require a confirmed external round-trip for each selected integration, and record the handover verdict and member revocation contract. No changes made.' ;;
+    c18) printf '%s\n' 'C18 plan: require C07 and C10 verified and C02 E host gates, check DB/RLS role, require the single G10 organization and the C10 console unit on a verified oaos-company serve (the governance API lives only there), back up E DB, apply governance migrations 025/026 (amendments of 011), confirm the 0600 governance socket, then print the per-profile token and plugin commands (no token is printed). Read-back: migrations, runtime role boundary, the C18 SQL contract, socket health and no TCP route, then MANUAL until a profile token is issued and a real assistant run consumed an approval decided by a different administrator. No changes made.' ;;
     c16) printf '%s\n' 'C16 plan: require C01-C05 and C07 verified and C02 E host gates, check DB/RLS role, back up E DB, apply LLM routing migration, configure the default model and optional G13 premium routes with a standard fallback (usage billing only through a C07 approval decided by a second named administrator), then read back routing, billing approval, cap and owner isolation; G13 not selected records SKIP. No changes made.' ;;
     c07) printf '%s\n' 'C07 plan: require C01-C06 verified and C02 E host gates, check DB/RLS role, back up E DB, apply the policy/approval/audit migration, then read back default deny, explicit allow, admin-only one-time JIT approval with expiry and reuse denial, policy version invalidation, and the admin/member audit boundary. No changes made.' ;;
     c08) printf '%s\n' 'C08 plan: require C01-C06 verified and C02 E host gates, check DB/RLS role, back up E DB, apply the ACL search migration, then read back personal/shared ACL search, cross-owner denial, ACL change/invalidation/expiry, deletion and audit without content. No changes made.' ;;
@@ -106,6 +107,7 @@ company_phase_notes() {
     c1[1-5]) printf '%s\n' "$1 applied; E integration read-back pending" "$1 prerequisite, selection or E host gate pending" "$1 adapter configuration failed; inspect E backup and schema" ;;
     c16) printf '%s\n' 'C16 routing migration and G13 configuration confirmed; E read-back pending' 'C16 prerequisite, G13 approval, host or database gate pending' 'C16 migration or routing configuration failed; inspect E backup and schema' ;;
     c17) printf '%s\n' 'C17 backup, recovery, reboot and external evidence applied; E read-back pending' 'C17 prerequisite, external round-trip, host or database gate pending' 'C17 migration, backup or recovery drill failed; inspect E backup and schema' ;;
+    c18) printf '%s\n' 'C18 governance migrations and API socket confirmed; profile tokens and E read-back pending' 'C18 prerequisite, console binary, host or database gate pending' 'C18 migration or governance service check failed; inspect E backup and schema' ;;
   esac
 }
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/oaos", "crates/oaos-company", "crates/oaos-env", "crates/oaos-portal"]
+members = ["crates/oaos", "crates/oaos-company", "crates/oaos-env", "crates/oaos-portal", "crates/oaos-shared"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,0 +1,17 @@
+[package]
+name = "oaos-shared"
+description = "Install state file and secret-value patterns shared by the oaos (Apache-2.0) and oaos-company (BUSL-1.1) tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+# The state file keeps the key order jq and Python write (C-01..C-07).
+serde_json = { version = "1", features = ["preserve_order"] }

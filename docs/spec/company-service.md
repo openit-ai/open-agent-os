@@ -151,7 +151,7 @@ Python RSS에는 요청마다 뜨는 `psql` 자식 프로세스가 빠져 있다
 ## 10. 남은 것
 
 - Python 유지(R4에서 제거): `console_app.py`·`console.py`·`project_api.py`(대체 경로, 단계가 항상 설치), `health.py`(C02 임시 health — C09가 유닛을 교체하므로 옮기지 않음), `llm_router.py`·`integration_adapters.py`(스모크의 Python 단언이 그대로 사용), `vault.py`(R3-a 대체 경로).
-- R3-c 완료분은 §11. 남은 것: D-S3(4xx 분리 제안), C18 단계 스크립트 연결(§11.6), ADR 0001 R3~R5(프로필 자동화·LLM 게이트웨이·OAuth/Slack).
+- R3-c 완료분은 §11. C18 단계 연결은 R3-d([단계 명세](company-stages.md)). 남은 것: D-S3(4xx 분리 제안), ADR 0001 R3~R5(프로필 자동화·LLM 게이트웨이·OAuth/Slack).
 
 ## 11. 거버넌스 API (ADR 0001 R1·R2, R3-c, 2026-12-03)
 
@@ -201,4 +201,4 @@ ADR 0001 §3의 결정을 이 서비스에 구현했다. Hermes 비서의 요청
 | 차분 `company-service-diff.sh` | D-DB1(두 구현 모두 앞 코드 거부)·D-DB2(코드 요청 ID가 감사와 이어짐) 단언 추가 | 통과 |
 | 실제 Hermes 0.23.4 로더 | 임시 `HERMES_HOME`에 해시 고정 설치·`plugins.enabled` → `discover_plugins` → `pre_tool_call` 차단(소켓 없음)·`llm_request` 교체 | 수동 확인(CI 밖) |
 
-**남은 연결(§10)**: `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`. 단계 이름 문법이 `c01`~`c17`로 공용 셸(`bootstrap/lib/common.sh`)·`evidence.py`·Apache-2.0 `oaos` 상태 크레이트에 고정되어 있어 C18을 더하려면 그 셋을 함께 넓혀야 한다. 이 PR은 마이그레이션(C10부터 적용)과 read-back SQL·스모크까지 하고 단계 연결은 다음 PR로 남긴다(company-plan C18).
+**단계 연결(R3-d, 2026-12-03)**: `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`이 들어왔다. 단계 이름 문법을 공용 Shell(`bootstrap/lib/common.sh`)·`evidence.py`·공유 상태 크레이트(`crates/oaos-shared`, `oaos`와 `oaos-company`가 함께 씀)에서 `c18`까지 넓혔다. 표·문구·시험은 [단계 명세](company-stages.md) §4.2·§5.1·§10.

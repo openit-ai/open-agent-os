@@ -61,7 +61,9 @@ def secret_values(home):
     for name, value in os.environ.items():
         if SECRET_NAME.search(name) and len(value) >= 6:
             values.add(value)
-    return sorted(values, key=len, reverse=True)
+    # Longest first; equal lengths in code-point order so the output never depends on the
+    # set iteration order (string hashing is randomized per process).
+    return sorted(values, key=lambda value: (-len(value), value))
 
 
 def redact(text, values):
@@ -163,7 +165,7 @@ def write(document, home, phase):
 
 
 def main(argv):
-    if len(argv) != 6 or not re.match(r"^c(0[1-9]|1[0-7])$", argv[1]) or not argv[2].isdigit():
+    if len(argv) != 6 or not re.match(r"^c(0[1-9]|1[0-8])$", argv[1]) or not argv[2].isdigit():
         return 2
     home = os.environ.get("HOME", "")
     if not home:
