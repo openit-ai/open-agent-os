@@ -23,7 +23,7 @@ const PERSONAL_REQUIRED: [&str; 9] = [
 fn is_company_stage(name: &str) -> bool {
     name.len() == 3
         && name.starts_with('c')
-        && name[1..].parse::<u8>().is_ok_and(|n| (1..=19).contains(&n))
+        && name[1..].parse::<u8>().is_ok_and(|n| (1..=20).contains(&n))
         && name[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
@@ -31,7 +31,7 @@ fn is_stage_token(name: &str) -> bool {
     (!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase())) || is_company_stage(name)
 }
 
-/// `[a-z]+` edition and a space-separated list of stage names (`[a-z]+` or `c01`..`c19`).
+/// `[a-z]+` edition and a space-separated list of stage names (`[a-z]+` or `c01`..`c20`).
 pub fn check_config(edition: &str, stages: &str) -> Result<(), String> {
     let edition_ok = !edition.is_empty() && edition.bytes().all(|b| b.is_ascii_lowercase());
     let stages_ok = !stages.is_empty() && stages.split(' ').all(is_stage_token);
@@ -68,7 +68,7 @@ pub fn status(state: &Value, name: &str, edition: &str) -> String {
         .to_owned()
 }
 
-/// `stage_done`: `c01`..`c19` need `verified`, every other stage `done`.
+/// `stage_done`: `c01`..`c20` need `verified`, every other stage `done`.
 pub fn is_done(name: &str, status: &str) -> bool {
     if is_company_stage(name) {
         status == "verified"
@@ -280,7 +280,7 @@ mod tests {
             .is_ok()
         );
         assert!(mark(&old, "Personal", DEFAULT_STAGES, "prep", "done", "", NOW).is_err());
-        assert!(mark(&old, "company", "c01 c20", "c01", "done", "", NOW).is_err());
+        assert!(mark(&old, "company", "c01 c21", "c01", "done", "", NOW).is_err());
         assert!(mark(&old, "company", "c01 c00", "c01", "done", "", NOW).is_err());
         assert!(mark(&old, "company", "c01 c17", "c17", "verified", "", NOW).is_ok());
         // C18 runtime governance (ADR 0001 R1/R2, docs/spec/company-stages.md).
@@ -289,7 +289,10 @@ mod tests {
         // C19 member profiles (ADR 0001 R3).
         assert!(mark(&old, "company", "c01 c19", "c19", "verified", "", NOW).is_ok());
         assert!(is_done("c19", "verified") && !is_done("c19", "done"));
-        assert!(check_config("company", "c01 c20").is_err());
+        // C20 LLM gateway (ADR 0001 R4).
+        assert!(mark(&old, "company", "c01 c20", "c20", "verified", "", NOW).is_ok());
+        assert!(is_done("c20", "verified") && !is_done("c20", "done"));
+        assert!(check_config("company", "c01 c21").is_err());
     }
 
     #[test]

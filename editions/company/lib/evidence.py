@@ -165,7 +165,7 @@ def write(document, home, phase):
 
 
 def main(argv):
-    if len(argv) != 6 or not re.match(r"^c(0[1-9]|1[0-9])$", argv[1]) or not argv[2].isdigit():
+    if len(argv) != 6 or not re.match(r"^c(0[1-9]|1[0-9]|20)$", argv[1]) or not argv[2].isdigit():
         return 2
     home = os.environ.get("HOME", "")
     if not home:

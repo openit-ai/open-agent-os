@@ -11,6 +11,8 @@
 //! * `oaos-company profile provision|revoke|sync|check|list ENV_FILE ...` — one Hermes profile
 //!   per member with the pinned plugin, a member-bound token, a route and short-lived access
 //!   tokens from the member's own Vault rows (ADR 0001 R3).
+//! * `oaos-company llm-gateway` — the OpenAI-compatible LLM gateway member profiles use as their
+//!   provider (ADR 0001 R4).
 //! * `oaos-company install|verify|migrate schema|evidence ...` — the Company installer
 //!   (`editions/company/install.sh`), read-back (`bootstrap/verify/company-verify.sh`), schema
 //!   migrations and evidence JSON, docs/spec/company-stages.md (ADR 0003 R3-d).
@@ -57,6 +59,7 @@ Usage:
   oaos-company profile sync ENV_FILE [--org SLUG]
   oaos-company profile check ENV_FILE [--org SLUG]
   oaos-company profile list ENV_FILE [--org SLUG]
+  oaos-company llm-gateway
   oaos-company install --stage cNN [--dry-run] [--status] [--help]
   oaos-company install --status
   oaos-company verify --phase cNN --read-back
@@ -75,7 +78,7 @@ serve: the console service of editions/company/app/console_app.py on 127.0.0.1:8
   SQL; runs until stopped (3 console secret missing or unsupported libpq setting · 1 cannot
   listen or usage). serve also answers the ADR 0001 governance API on the 0600 unix socket
   ~/.config/oaos-company/governance.sock (never on the TCP port).
-install / verify: the Company phases C01-C19 and their read-backs, same options, messages,
+install / verify: the Company phases C01-C20 and their read-backs, same options, messages,
   state file, evidence JSON and exit codes as editions/company/install.sh (0 applied · 3
   blocked · 1 error) and bootstrap/verify/company-verify.sh (0 pass · 1 fail · 2 MANUAL ·
   3 BLOCKED). Run from the repository (or set OAOS_REPO_ROOT); the SQL stays in the tree.
@@ -84,6 +87,10 @@ evidence: editions/company/lib/evidence.py (prints the evidence path; 2 usage).
 governance: per-profile service tokens of the governance API (SHA-256 in the database; issue
   writes the token to a new 0600 file and never prints it). 0 done · 3 database, organization
   or member unavailable · 1 usage or refused.
+llm-gateway: the OpenAI-compatible LLM gateway on 127.0.0.1:$OAOS_COMPANY_LLM_GATEWAY_PORT (8766)
+  for member profiles: profile token + envelope headers, the Company route decided again,
+  usage-billed models only with the C16/C07 approval, one fallback retry, usage and audit.
+  Runs until stopped (3 unsupported libpq setting · 1 cannot listen or usage).
 profile: one Hermes profile per member (Hermes CLI, pinned oaos-governance plugin, member-bound
   token file, gateway.profile_routes) and the sync of the member's own short-lived access
   tokens into the profile .env. Tokens are never printed. 0 done · 3 database or Hermes
@@ -118,6 +125,7 @@ fn run(args: &[OsString]) -> i32 {
         [Some("serve"), ..] => service::main(&args[1..]),
         [Some("governance"), ..] => service::governance_cli::main(&args[1..]),
         [Some("profile"), ..] => service::profiles::main(&args[1..]),
+        [Some("llm-gateway"), ..] => service::llm_gateway::main(&args[1..]),
         [Some("version")] => {
             print!("{}", version(false));
             0
