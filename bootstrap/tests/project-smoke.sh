@@ -571,7 +571,7 @@ grep -Eq 'nginx config[[:space:]]+PASS' "$temp_root/verify-perm.out" || fail 'no
 grep -Eq 'Gateway service[[:space:]]+FAIL' "$temp_root/verify-perm.out" || fail 'not-running gateway verified as healthy'
 [[ $(grep -Fcx openssl "$temp_root/sudo.log") == 3 && $(grep -Fcx nginx "$temp_root/sudo.log") == 1 ]] || fail 'privileged verifier checks were not routed through sudo'
 for row in 'Unattended approvals' 'Firewall' 'Loopback :5432' 'Loopback :6379' 'Loopback :8065' 'Loopback :3000' 'PostgreSQL bind' \
-  'Service secret files' 'Mattermost bot' 'Mattermost allowlist' 'Outline agent token' 'Outline URL' 'Outline skill' 'Gateway mattermost' 'Backup works' 'Restore dry run'; do
+  'Portal service' 'Portal program' 'Service secret files' 'Mattermost bot' 'Mattermost allowlist' 'Outline agent token' 'Outline URL' 'Outline skill' 'Gateway mattermost' 'Backup works' 'Restore dry run'; do
   grep -Eq "^[0-9]+ +$row +FAIL" "$temp_root/verify-perm.out" || fail "verify row '$row' is not FAIL on an empty host"
 done
 for row in 'Mattermost chat' 'Mattermost deny' 'Outline page' 'Mail flow' 'Reboot survival'; do
@@ -581,6 +581,35 @@ OAOS_FAKE_GW_STATE=running_service run_verify bash "$verify" --offline --confirm
 grep -Eq 'Gateway service[[:space:]]+PASS' "$temp_root/verify-perm-up.out" || fail 'service-mode gateway was not verified as running'
 grep -Eq 'Mattermost chat +PASS +Owner confirmed' "$temp_root/verify-perm-up.out" || fail '--confirm mm-chat not recorded'
 printf 'PASS: verify routes root reads through sudo and reports Project rows (approvals, UFW, loopback, bots, backup) as FAIL/MANUAL\n'
+
+# Portal program row: the unit the portal stage writes passes in both ExecStart forms — the
+# oaos-portal binary (SMOKE_OAOS_PORTAL_BIN when given) and the Python fallback — and fails for
+# a group-writable program or an ExecStart the stage never writes.
+portal_unit_file="$verify_perm_home/.config/systemd/user/oaos-portal.service"
+portal_bin_dir="$verify_perm_home/oaos/portal/bin"
+mkdir -p "$portal_bin_dir"
+chmod 700 "$verify_perm_home/oaos/portal" "$portal_bin_dir"
+# verify_portal_unit EXEC PROGRAM SOURCE: render the managed unit with EXEC; install SOURCE as PROGRAM.
+verify_portal_unit() {
+  rm -f -- "$portal_bin_dir/oaos-portal" "$portal_bin_dir/oaos-portal.py"
+  sed -e "s@__PORTAL_EXEC__@$1@" -e "s@__HERMES_HOME__@$verify_perm_home/.hermes@" -e 's/__PORTAL_PORT__/8790/' \
+    -e 's/__PORTAL_DOMAIN__/portal.example.invalid/' -e 's/__CHAT_DOMAIN__/chat.example.invalid/' -e 's/__NOTE_DOMAIN__/note.example.invalid/' \
+    "$repo_root/editions/project/systemd/oaos-portal.service" > "$portal_unit_file"
+  chmod 644 "$portal_unit_file"
+  install -m 700 "$3" "$portal_bin_dir/$2"
+}
+portal_row() { run_verify bash "$verify" --offline > "$temp_root/verify-portal.out" 2>&1 || true; grep -E '^[0-9]+ +Portal program ' "$temp_root/verify-portal.out"; }
+portal_source=${SMOKE_OAOS_PORTAL_BIN:-$repo_root/editions/project/portal/server.py}
+verify_portal_unit '%h/oaos/portal/bin/oaos-portal' oaos-portal "$portal_source"
+grep -Eq "Portal program +PASS +ExecStart runs the oaos-portal binary $portal_bin_dir/oaos-portal \(700\)" <<< "$(portal_row)" || fail 'verify did not accept the oaos-portal binary unit'
+verify_portal_unit '/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py' oaos-portal.py "$repo_root/editions/project/portal/server.py"
+grep -Eq "Portal program +PASS +ExecStart runs the Python fallback $portal_bin_dir/oaos-portal.py \(700\)" <<< "$(portal_row)" || fail 'verify did not accept the Python fallback unit'
+chmod 770 "$portal_bin_dir/oaos-portal.py"
+grep -Eq 'Portal program +FAIL .*must be a regular file, 700' <<< "$(portal_row)" || fail 'verify accepted a group-writable portal program'
+verify_portal_unit '%h/oaos/portal/bin/oaos-portal.py' oaos-portal.py "$repo_root/editions/project/portal/server.py"
+grep -Eq 'Portal program +FAIL +oaos-portal.service is not the managed unit' <<< "$(portal_row)" || fail 'verify accepted an ExecStart the portal stage never writes'
+rm -f -- "$portal_unit_file" "$portal_bin_dir/oaos-portal.py"
+printf 'PASS: verify accepts the oaos-portal binary and the Python fallback unit, and fails a loose program or a foreign ExecStart\n'
 
 # The installed outline-wiki helper answers auth.info and a read-only search (mock Outline API).
 ol_mock_token='ol_api_agenttoken0123456789abcdefghijklmnopqr'

@@ -2,7 +2,7 @@
 
 - 근거: [ADR 0002](../adr/0002-project-portal-onboarding.md)(포털 결정), [ADR 0003](../adr/0003-rust-language-transition.md) R1(완성도 우선 전환)
 - 대상: `editions/project/portal/server.py`(현재 구현, Python)와 그 Rust 구현(`crates/oaos-portal`). 두 구현은 이 명세와 같은 시험(`bootstrap/tests/project-portal-smoke.sh`)을 통과해야 한다
-- 제외: 정적 소개 페이지 생성(`render-site.py`), 후보 내보내기(`export-candidates.py`), 설치 단계(`install.sh --stage portal`), 백업·복원. 이 항목들은 Python·Shell로 남는다(ADR 0003 §2)
+- 제외: 정적 소개 페이지 생성(`render-site.py`), 후보 내보내기(`export-candidates.py`), 설치 단계(`install.sh --stage portal`), 백업·복원. 이 항목들은 Python·Shell로 남는다(ADR 0003 §2). 설치 단계가 어느 구현을 설치하는지는 §8
 - 상태 표기: **구현** = 동작함 · **수정** = 감사에서 결함으로 찾아 고침 · **시험** = 스모크가 검사함. 감사 당시의 결함·공백 목록은 §6
 
 ## 1. 실행과 저장
@@ -92,11 +92,36 @@
 - 결함 2건: P-14(본문 초과가 입력 오류와 같은 400), P-31(관리자 알림 실패 시 신청이 묻힘). 두 구현 모두 고친다.
 - 시험 공백 11건: P-03·P-06·P-12·P-15·P-23(형식)·P-24(메일 한도)·P-27·P-29(만료·횟수)·P-37(실패)·P-40·P-41(확인 전 만료)·P-44.
 - 시험이 구현에 묶인 곳 2건: health JSON 공백 형식, 서버 실행 명령(`python3 server.py`). 스모크는 `OAOS_PORTAL_IMPL=python|rust`로 구현을 고르고, JSON은 파싱해서 검사한다.
-- Rust 구현은 R1에서 CI로만 검증한다. 설치기는 R2(릴리스 바이너리 배포)까지 Python 구현을 설치한다.
+- Rust 구현은 R1에서 CI로만 검증한다. 설치기는 R2(릴리스 바이너리 배포)까지 Python 구현을 설치한다. → 2026-12-03 설치기가 검증된 Rust 바이너리를 설치하도록 바꿨다(§8).
 
 ## 7. 결과 (2026-11-29)
 
 - 결함 2건은 두 구현 모두 고쳤다. 보강한 스모크는 고치기 전 Python 구현에서 실패하는 것을 확인했다(`oversized body is not 413`).
 - Python 구현과 Rust 구현(`crates/oaos-portal`)이 같은 스모크 9묶음을 통과하고, 서로의 `portal.db`를 읽는다. CI `rust.yml`의 `portal-smoke`가 두 구현을 모두 돌린다.
 - 측정(같은 호스트, 3회): 기동부터 health 응답까지 Python 48~52ms / Rust 8~21ms. 요청 200건 뒤 RSS는 Python 약 28.2MB / Rust 약 7.2MB. 배포물은 Python 스크립트 43KB(별도 Python 런타임 필요) / Rust 단일 바이너리 5.4MB(SQLite·TLS 포함).
-- 설치 전환(설치기가 Rust 바이너리를 내려받아 쓰는 것)은 R2에서 릴리스 배포와 함께 한다.
+- 설치 전환(설치기가 Rust 바이너리를 내려받아 쓰는 것)은 R2에서 릴리스 배포와 함께 한다. → 2026-12-03 반영(§8).
+
+## 8. 설치 전환 — 검증된 Rust 바이너리 설치 (2026-12-03)
+
+Project 설치기의 portal 단계(Shell `editions/project/install.sh --stage portal`과 Rust `oaos install project`, `docs/spec/oaos-cli.md` §19)는 이제 Python `server.py` 대신 Rust `oaos-portal` 바이너리를 설치한다. 두 설치기의 동작은 같다(`bootstrap/tests/project-install-diff.sh`가 비교).
+
+| ID | 동작 | 시험 |
+|---|---|---|
+| P-60 | 바이너리는 다른 릴리스 바이너리와 같은 방법으로만 얻는다(`bootstrap/lib/oaos-bin.sh` `oaos_bin_path oaos-portal`, Rust `install/release_bin.rs`): `bootstrap/oaos-bin.lock`에 고정된 SHA-256과 맞는 캐시(`~/.oaos/cache/bin/<버전>/`) 또는 https 다운로드. 맞지 않는 캐시·다운로드는 지우고 쓰지 않는다. `OAOS_PORTAL_BIN`은 운영자가 지정한 바이너리를 그대로 쓴다(`OAOS_BIN`·`OAOS_COMPANY_BIN`과 같은 규칙). 검증하지 않은 파일은 설치하지 않는다 | diff(캐시 일치·변조·자산 없음·지정 경로 없음), 단위 시험(lock 해석) |
+| P-61 | 설치 위치 `~/oaos/portal/bin/oaos-portal`(0700, 디렉터리 0700), `oaos-portal.service`의 `ExecStart=%h/oaos/portal/bin/oaos-portal`. 바인드 주소(127.0.0.1:8790)·환경(`OAOS_PORTAL_HOME`·`HERMES_HOME`·포트·공개 주소)·`UMask=0077`·`NoNewPrivileges=yes`·`Restart=on-failure`·유닛 0644는 Python 때와 같다. `--init`·`--check`·`--sync-once`도 같은 인자다 | portal 스모크(유닛·모드·호출 기록), diff |
+| P-62 | 검증된 바이너리가 없으면(오프라인, 이 플랫폼·릴리스의 자산이 lock에 없음, 검증 실패) 지금까지처럼 Python `server.py`를 `bin/oaos-portal.py`로 복사하고 `ExecStart=/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py`로 둔다. 단계 출력에 `WARN Portal: no verified oaos-portal binary ...; using the Python server.py.`(검증 실패면 `... failed verification ...`)를 남긴다. 바이너리를 쓰면 `INFO Portal program: ...`을 남긴다 | portal 스모크(대체 경로), diff |
+| P-63 | 유닛이 가리키지 않는 쪽 관리 사본(`oaos-portal.py` 또는 `oaos-portal`)은 지운다. `portal.db`·`site.md`는 건드리지 않는다. 유닛이 바뀌면 재시작, 같으면 `start`만 한다 | portal 스모크(업그레이드: inode·행·site.md 해시 유지, 재실행 시 재시작 없음) |
+| P-64 | `project-verify`(Shell·`oaos verify project`)의 `Portal program` 행: 관리 유닛(첫 줄 표지)이고 `ExecStart`가 위 두 형식 중 하나 하나뿐이며, 관리 설정 줄(데이터 디렉터리·포트·UMask·NoNewPrivileges·Restart)이 있고, 유닛이 0644·본인 소유, `bin/`이 0700·본인 소유, 실행 파일이 심볼릭 링크가 아닌 일반 파일·0700·본인 소유일 때만 PASS | verify-diff(두 형식 PASS, 불량 9종 FAIL), project-smoke |
+| P-65 | 백업은 `~/oaos/portal`(바이너리 포함, `portal.db` 제외)과 `portal.db` 온라인 스냅숏을 그대로 담고, 복원은 바뀌지 않았다 | portal 스모크(백업·복원 계획) |
+
+**기존 서버(Python으로 설치된 서버) 전환**: 저장소를 새로 받은 뒤 portal 단계만 다시 실행한다.
+
+```bash
+git pull
+bash editions/project/install.sh --stage portal --recheck
+bash editions/project/install.sh --stage verify   # Portal program 행이 'the oaos-portal binary'로 PASS
+```
+
+검증된 바이너리를 받으면 유닛의 `ExecStart`가 바뀌고 서비스가 재시작되며 `bin/oaos-portal.py`는 지워진다. 데이터 이전은 없다: 두 구현은 같은 `portal.db` 스키마를 쓰고(P-03), `site.md`와 Hermes `.env`의 포털 값은 그대로다. 바이너리를 받지 못하면 Python 그대로 남고 단계 출력에 그 이유가 나온다. Python으로 되돌리려면 캐시 `~/.oaos/cache/bin/<버전>/oaos-portal-*`를 지우고 `OAOS_BIN_OFFLINE=1 bash editions/project/install.sh --stage portal --recheck`를 실행한다(대체 경로가 설치되고 바이너리 사본은 지워진다).
+
+**시험**: `project-portal-smoke.sh`는 시험 모드라 내려받지 않으므로 먼저 Python 대체 경로를 설치·기동·확인하고, `SMOKE_OAOS_PORTAL_BIN=<빌드한 oaos-portal>`을 주면 같은 설치를 호출 기록 래퍼(`OAOS_PORTAL_BIN`)로 바이너리에 올린 뒤 유닛 전환·`--init`·서비스 기동(호출 기록)·이전 Python 프로세스 종료·health 응답·`portal.db`(같은 inode, 넣어 둔 행 유지)·`site.md` 유지·재실행 무변경을 검사한다. 이어서 루프백 HTTP 릴리스(`OAOS_BIN_BASE_URL`, 시험 lock)에서 lock과 맞지 않는 파일을 받으면 지우고 설치하지 않은 채 Python 대체 경로로 돌아가는지, 맞는 파일은 캐시(0700)·설치·기동되는지 본다. 공개 릴리스 `v2.4.0`의 `oaos-portal-x86_64-unknown-linux-musl`은 lock의 SHA-256과 맞고(2026-12-03 실측) 이 스모크 전체를 통과한다. `v2.4.0` 이후 `crates/oaos-portal`·`server.py` 변경은 없다. 모의 `systemctl`은 유닛의 `ExecStart`와 `Environment`로 실제 프로세스를 띄운다. CI `rust.yml`은 Shell 설치기·Rust 설치기 각각 두 경로를 모두 돌린다.

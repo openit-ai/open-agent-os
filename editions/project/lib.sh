@@ -151,6 +151,12 @@ project_ports='80:nginx 443:nginx 3000:oaos-outline 5432:postgresql 6379:redis-s
 project_portal_port=8790
 if [[ ${OAOS_TEST_MODE:-0} == 1 && ${OAOS_TEST_PORTAL_PORT:-} =~ ^[0-9]+$ ]]; then project_portal_port=$OAOS_TEST_PORTAL_PORT; fi
 portal_dir() { printf '%s/oaos/portal' "$(oaos_home)"; }
+# The two ExecStart forms of oaos-portal.service: the verified release binary, or the Python
+# fallback (a copy of editions/project/portal/server.py). project-verify.sh accepts exactly these.
+# shellcheck disable=SC2034 # used by install.sh and project-verify.sh
+portal_exec_binary='%h/oaos/portal/bin/oaos-portal'
+# shellcheck disable=SC2034
+portal_exec_python='/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py'
 
 # The single Mattermost team the G7 bot belongs to (the portal invites applicants to it).
 # Prints the team ID, or a short reason with exit 1 when the bot is in no team or several.
