@@ -4,7 +4,7 @@
 # Apache-2.0 default); the Apache-2.0 crates never depend on this one.
 [package]
 name = "oaos-company"
-description = "OAOS Company edition tool: console service, Vault (AES-256-GCM envelopes, key rotation, backup check) and Project-to-Company migration"
+description = "OAOS Company edition tool: installer C01-C18 and read-backs, console service, Vault (AES-256-GCM envelopes, key rotation, backup check) and Project-to-Company migration"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -26,11 +26,13 @@ base64 = "0.23"
 form_urlencoded = "1"
 getrandom = "0.4"
 hmac = "0.13"
+oaos-shared = { version = "0.1.0", path = "../oaos-shared" }
 percent-encoding = "2"
 # Console service database: native client, simple-query protocol (the SQL text psql sends).
 postgres = "0.19"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 serde = "1"
 serde_json = "1"
 sha2 = "0.11"
@@ -41,4 +43,4 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 subtle = "2"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "pipe", "process"] }

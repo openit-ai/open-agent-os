@@ -8,6 +8,9 @@
 //!   (C09: `console.py`), docs/spec/company-service.md; `serve` also answers the ADR 0001
 //!   governance API on its unix socket.
 //! * `oaos-company governance issue|revoke|list ENV_FILE ...` — governance API service tokens.
+//! * `oaos-company install|verify|migrate schema|evidence ...` — the Company installer
+//!   (`editions/company/install.sh`), read-back (`bootstrap/verify/company-verify.sh`), schema
+//!   migrations and evidence JSON, docs/spec/company-stages.md (ADR 0003 R3-d).
 //!
 //! Company servers are Ubuntu; other platforms build a stub that exits 3.
 
@@ -17,6 +20,8 @@ mod adapters;
 mod llm_router;
 #[cfg(unix)]
 mod migrate;
+#[cfg(unix)]
+mod phase;
 #[cfg(unix)]
 mod pystr;
 #[cfg(unix)]
@@ -44,6 +49,11 @@ Usage:
   oaos-company governance issue ENV_FILE --profile NAME [--member PROJECT_USER_ID] --out FILE [--org SLUG]
   oaos-company governance revoke ENV_FILE --profile NAME [--org SLUG]
   oaos-company governance list ENV_FILE [--org SLUG]
+  oaos-company install --stage cNN [--dry-run] [--status] [--help]
+  oaos-company install --status
+  oaos-company verify --phase cNN --read-back
+  oaos-company migrate schema [--check] [--through VERSION]
+  oaos-company evidence PHASE CODE STARTED FINISHED FILE
   oaos-company version [--json]
   oaos-company help
 
@@ -57,6 +67,12 @@ serve: the console service of editions/company/app/console_app.py on 127.0.0.1:8
   SQL; runs until stopped (3 console secret missing or unsupported libpq setting · 1 cannot
   listen or usage). serve also answers the ADR 0001 governance API on the 0600 unix socket
   ~/.config/oaos-company/governance.sock (never on the TCP port).
+install / verify: the Company phases C01-C18 and their read-backs, same options, messages,
+  state file, evidence JSON and exit codes as editions/company/install.sh (0 applied · 3
+  blocked · 1 error) and bootstrap/verify/company-verify.sh (0 pass · 1 fail · 2 MANUAL ·
+  3 BLOCKED). Run from the repository (or set OAOS_REPO_ROOT); the SQL stays in the tree.
+migrate schema: editions/company/lib/migrate.sh (0 applied · 3 pending or unavailable · 1 error).
+evidence: editions/company/lib/evidence.py (prints the evidence path; 2 usage).
 governance: per-profile service tokens of the governance API (SHA-256 in the database; issue
   writes the token to a new 0600 file and never prints it). 0 done · 3 database, organization
   or member unavailable · 1 usage or refused.
@@ -83,6 +99,10 @@ fn run(args: &[OsString]) -> i32 {
     match words.as_slice() {
         [Some("vault"), ..] => vault::main(&args[1..]),
         [Some("migrate"), Some("project-to-company"), ..] => migrate::main(&args[2..]),
+        [Some("migrate"), Some("schema"), ..] => phase::schema_main(&args[2..]),
+        [Some("install"), ..] => phase::install_main(&args[1..]),
+        [Some("verify"), ..] => phase::verify_main(&args[1..]),
+        [Some("evidence"), ..] => phase::evidence_main(&args[1..]),
         [Some("serve"), ..] => service::main(&args[1..]),
         [Some("governance"), ..] => service::governance_cli::main(&args[1..]),
         [Some("version")] => {
