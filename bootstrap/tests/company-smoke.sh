@@ -14,10 +14,10 @@ verify="$repo_root/bootstrap/verify/company-verify.sh"
 runner="$repo_root/editions/company/lib/migrate.sh"
 mkdir -p "$temp_root/home/.oaos-install" "$temp_root/bin"
 
-HOME="$temp_root/home" bash "$install" --help | grep -F 'c01 through c18' >/dev/null || fail 'install help'
+HOME="$temp_root/home" bash "$install" --help | grep -F 'c01 through c19' >/dev/null || fail 'install help'
 env -u HOME bash "$install" --help > /dev/null || fail 'install help without HOME'
 HOME="$temp_root/home" bash "$install" --status > "$temp_root/status"
-[[ $(grep -Ec '^c[0-9][0-9] +pending ' "$temp_root/status") == 18 ]] || fail 'empty status'
+[[ $(grep -Ec '^c[0-9][0-9] +pending ' "$temp_root/status") == 19 ]] || fail 'empty status'
 [[ ! -e $temp_root/home/.oaos-install/company-state.json ]] || fail 'status changed state'
 HOME="$temp_root/home" bash "$verify" --help | grep -F -- '--read-back' >/dev/null || fail 'verify help'
 env -u HOME bash "$verify" --help > /dev/null || fail 'verify help without HOME'
@@ -130,7 +130,7 @@ with open(sys.argv[1], encoding='utf-8') as f:
     state = json.load(f)
 assert state['edition'] == 'company'
 assert state['stages']['c01']['status'] == 'applied'
-assert len(state['stages']) == 18
+assert len(state['stages']) == 19
 PY
 HOME="$temp_root/home" PATH="$temp_root/bin:$PATH" PGDATABASE=company_test bash "$install" --stage c01 > "$temp_root/second"
 [[ $(wc -l < "$OAOS_FAKE_DB_LOG") == 1 ]] || fail 'migration was applied twice'

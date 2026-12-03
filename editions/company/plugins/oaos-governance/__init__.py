@@ -19,7 +19,12 @@ call. The single exception is a 60-second cache of plain policy allows (the read
 of the bundle) so a short API restart does not stop reading. A route failure sets the model
 to ``oaos-route-denied``, which no provider serves.
 
-Configuration (the profile's environment, e.g. ``<HERMES_HOME>/.env``):
+Configuration (the profile's environment, e.g. ``<HERMES_HOME>/.env``). Under the multiplexing
+gateway that ``gateway.profile_routes`` needs, one process serves every member profile and
+``os.environ`` is the launch profile's: settings are read through Hermes' profile secret scope
+(``agent.secret_scope.get_secret_str``) and the token file through the context-local home
+(``hermes_constants.get_hermes_home``), so each routed turn uses its own profile's token
+(ADR 0001 R3). Outside Hermes (tests, the owner's CLI) the process environment is used.
 ``OAOS_GOVERNANCE_TOKEN_FILE`` (default ``<HERMES_HOME>/oaos-governance.token``) or
 ``OAOS_GOVERNANCE_TOKEN``; ``OAOS_GOVERNANCE_SOCKET`` (default
 ``~/.config/oaos-company/governance.sock``); ``OAOS_GOVERNANCE_PROFILE`` (default: the Hermes
@@ -71,13 +76,27 @@ def _session_env(name):
         return os.environ.get(name, "")
 
 
+def _setting(name, default=""):
+    """A profile setting: Hermes' profile secret scope (multiplexed gateway), else the process
+    environment. A scope error (multiplexing with no scope) propagates: callers fail closed."""
+    try:
+        from agent.secret_scope import get_secret_str
+    except Exception:  # noqa: BLE001 - outside Hermes (tests, CLI)
+        return os.environ.get(name, default)
+    return get_secret_str(name, default) or default
+
+
 def _hermes_home():
-    home = os.environ.get("HERMES_HOME")
-    return home or os.path.join(os.path.expanduser("~"), ".hermes")
+    try:
+        from hermes_constants import get_hermes_home
+        return str(get_hermes_home())
+    except Exception:  # noqa: BLE001 - outside Hermes
+        home = os.environ.get("HERMES_HOME")
+        return home or os.path.join(os.path.expanduser("~"), ".hermes")
 
 
 def _profile():
-    name = os.environ.get("OAOS_GOVERNANCE_PROFILE", "")
+    name = _setting("OAOS_GOVERNANCE_PROFILE", "")
     if not name:
         try:
             from hermes_cli.profiles import current_profile_name
@@ -89,7 +108,7 @@ def _profile():
 
 
 def _actor():
-    return _session_env("HERMES_SESSION_ACTOR_ID") or os.environ.get("OAOS_GOVERNANCE_ACTOR", "")
+    return _session_env("HERMES_SESSION_ACTOR_ID") or _setting("OAOS_GOVERNANCE_ACTOR", "")
 
 
 def _session_key(session_id):
@@ -97,24 +116,24 @@ def _session_key(session_id):
 
 
 def _token():
-    token = os.environ.get("OAOS_GOVERNANCE_TOKEN", "")
+    token = _setting("OAOS_GOVERNANCE_TOKEN", "")
     if token:
         return token.strip()
-    path = os.environ.get("OAOS_GOVERNANCE_TOKEN_FILE") or os.path.join(
+    path = _setting("OAOS_GOVERNANCE_TOKEN_FILE", "") or os.path.join(
         _hermes_home(), "oaos-governance.token")
     with open(path, encoding="ascii") as handle:
         return handle.read().strip()
 
 
 def _socket_path():
-    return os.environ.get("OAOS_GOVERNANCE_SOCKET") or os.path.join(
+    return _setting("OAOS_GOVERNANCE_SOCKET", "") or os.path.join(
         os.path.expanduser("~"), ".config", "oaos-company", "governance.sock")
 
 
 def _timeout():
     try:
-        value = float(os.environ.get("OAOS_GOVERNANCE_TIMEOUT", "5"))
-    except ValueError:
+        value = float(_setting("OAOS_GOVERNANCE_TIMEOUT", "5"))
+    except Exception:  # noqa: BLE001 - bad number or no scope: the default
         value = 5.0
     return min(max(value, 0.5), 25.0)
 
@@ -348,7 +367,7 @@ def llm_request(request=None, session_id="", **_kwargs):
     """Middleware (sync): replace only ``model`` with the Company routing decision."""
     request = dict(request or {})
     try:
-        task = os.environ.get("OAOS_GOVERNANCE_TASK_CLASS", "default") or "default"
+        task = _setting("OAOS_GOVERNANCE_TASK_CLASS", "default") or "default"
         answer = _call("route", dict(_envelope(session_id), task_class=task))
         model = answer.get("model")
         if answer.get("decision") in ("allow", "fallback") and isinstance(model, str) and model:

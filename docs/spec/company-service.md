@@ -2,7 +2,7 @@
 <!-- Company edition: see LICENSE-COMPANY at the repository root. -->
 # Company 콘솔 서비스 `oaos-company serve` 명세 (ADR 0003 R3-b)
 
-- 상태: 구현(R3-b, 2026-12-03). 거버넌스 API·콘솔 승인 화면·D-DB1/D-DB2(R3-c, ADR 0001 R1·R2, 2026-12-03)는 §11. 옛 구현(`editions/company/app/console_app.py`·`console.py`·`project_api.py`)은 대체 경로로 남는다. 제거는 R4.
+- 상태: 구현(R3-b, 2026-12-03). 거버넌스 API·콘솔 승인 화면·D-DB1/D-DB2(R3-c, ADR 0001 R1·R2, 2026-12-03)는 §11, 구성원 프로필(R3-e, ADR 0001 R3, 2026-12-03)은 §12. 옛 구현(`editions/company/app/console_app.py`·`console.py`·`project_api.py`)은 대체 경로로 남는다. 제거는 R4.
 - 관련: [ADR 0003](../adr/0003-rust-language-transition.md) §2·§2.1·§3 R3·§4, [ADR 0001](../adr/0001-company-runtime-governance.md)(거버넌스 API, R3-c), [Company 설계](../company-design.md) §6·§8·O2·O3·O6·O9, [Company README](../../editions/company/README.md) C09·C10, [Vault·이전 명세](company-vault.md)(R3-a).
 - 순서: ADR 0003 §2의 완성도 우선 원칙대로 ① 기능 명세(§2~§6) → ② 옛 구현 감사(§8) → ③ 시험 보강(§7) → ④ 구현 → ⑤ 측정(§9).
 
@@ -151,7 +151,7 @@ Python RSS에는 요청마다 뜨는 `psql` 자식 프로세스가 빠져 있다
 ## 10. 남은 것
 
 - Python 유지(R4에서 제거): `console_app.py`·`console.py`·`project_api.py`(대체 경로, 단계가 항상 설치), `health.py`(C02 임시 health — C09가 유닛을 교체하므로 옮기지 않음), `llm_router.py`·`integration_adapters.py`(스모크의 Python 단언이 그대로 사용), `vault.py`(R3-a 대체 경로).
-- R3-c 완료분은 §11. C18 단계 연결은 R3-d([단계 명세](company-stages.md)). 남은 것: D-S3(4xx 분리 제안), ADR 0001 R3~R5(프로필 자동화·LLM 게이트웨이·OAuth/Slack).
+- R3-c 완료분은 §11. C18 단계 연결은 R3-d([단계 명세](company-stages.md)). 남은 것: D-S3(4xx 분리 제안), ADR 0001 R4·R5(LLM 게이트웨이·OAuth/Slack). R3 프로필 자동화는 §12.
 
 ## 11. 거버넌스 API (ADR 0001 R1·R2, R3-c, 2026-12-03)
 
@@ -202,3 +202,58 @@ ADR 0001 §3의 결정을 이 서비스에 구현했다. Hermes 비서의 요청
 | 실제 Hermes 0.23.4 로더 | 임시 `HERMES_HOME`에 해시 고정 설치·`plugins.enabled` → `discover_plugins` → `pre_tool_call` 차단(소켓 없음)·`llm_request` 교체 | 수동 확인(CI 밖) |
 
 **단계 연결(R3-d, 2026-12-03)**: `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`이 들어왔다. 단계 이름 문법을 공용 Shell(`bootstrap/lib/common.sh`)·`evidence.py`·공유 상태 크레이트(`crates/oaos-shared`, `oaos`와 `oaos-company`가 함께 씀)에서 `c18`까지 넓혔다. 표·문구·시험은 [단계 명세](company-stages.md) §4.2·§5.1·§10.
+
+## 12. 구성원 프로필 (ADR 0001 R3, R3-e, 2026-12-03)
+
+ADR 0001 §3.5(자격 격리: owner == credential == provider == output)를 런타임에 연결한다. 구성원마다 Hermes 프로필 하나, 그 프로필에만 구성원 결속 거버넌스 토큰·고정 해시 플러그인·구성원 본인의 짧은 수명 접근 토큰을 둔다.
+
+### 12.1 확인한 Hermes 동작 (설치본 0.23.4, 커밋 `8fc0374`, 소스 직접 확인)
+
+- 프로필: `hermes profile create NAME`은 `<Hermes 루트>/profiles/NAME/`을 만든다(`hermes_cli/profiles.py` `create_profile`, 이름 `^[a-z0-9][a-z0-9_-]{0,63}$`, `default`는 예약). `--no-credentials`는 시작 프로필의 API 키·로그인·모델을 복사하지 않고, `--no-alias`는 `~/.local/bin` 래퍼를 만들지 않는다. 디렉터리는 계정 umask를 따른다(Ubuntu 0002 → 0775).
+- 라우팅: 기본 프로필 `config.yaml`의 `gateway.profile_routes` 목록(`gateway/profile_routing.py`) — 항목 `{name, platform, user_id, profile}`, `user_id`는 보낸 사람 ID와 정확히 같아야 하고(가중치 16), 경로가 고른 프로필은 **다중 프로필 게이트웨이**(`gateway.multiplex_profiles: true`)가 서비스하는 프로필이어야 한다(아니면 그 메시지를 거부, `gateway/run.py`). 공식 안내: `website/docs/user-guide/multi-profile-gateways.md` "Routing shared-bot chats to profiles".
+- 설정 읽기·쓰기: `hermes config get KEY --json`(설정 없으면 `[]`/`null`)·`hermes config set KEY VALUE`(목록은 YAML/JSON 문자열을 파싱, `hermes_cli/config.py` `_coerce_config_set_value`). 임시 `HERMES_HOME`으로 실제 CLI에서 확인했다.
+- **다중 프로필에서 `os.environ`은 시작 프로필의 것**이다. 프로필 `.env` 값은 `agent.secret_scope.get_secret_str`(턴마다 그 프로필 범위, 범위 없으면 실패), 프로필 홈은 `hermes_constants.get_hermes_home()`(문맥 덮어쓰기)로만 읽어야 한다. → R2 플러그인은 `os.environ`에서 토큰 경로·프로필 설정을 읽어, 라우팅된 구성원 턴에서 기본 프로필 토큰을 썼을 것이다(결함 **D-R3-1**, 이번에 고침: §12.5).
+
+### 12.2 명령 `oaos-company profile …`
+
+| 명령 | 동작 | 종료 |
+|---|---|---|
+| `provision ENV --member PROJECT_USER_ID [--profile NAME] [--platform mattermost] [--org SLUG]` | ① `runtime_profile_register`(027) ② 프로필 디렉터리가 없으면 `hermes profile create NAME --no-alias --no-credentials`, 이 계정 소유면 0700으로 ③ 파일 토큰이 살아 있는 결속 토큰과 다르면 `governance_issue_token`(구성원 결속) → `<프로필>/oaos-governance.token`(0600, 임시 파일+이름 바꾸기; 쓰기 실패면 즉시 폐기) ④ `bash <플러그인>/install.sh <프로필>`(원본 해시 확인·복사·복사본 확인) → `hermes -p NAME plugins enable oaos-governance` → `install.sh --check` ⑤ `gateway.profile_routes` 갱신(아래) ⑥ `sync` | 0 · 1 사용법·충돌·Hermes 실패 · 3 DB·조직·미등록 구성원 |
+| `revoke ENV --profile NAME` | `runtime_profile_revoke`(프로필 + 그 토큰 폐기) → 관리 블록·토큰 파일·경로 제거. 프로필 디렉터리(대화 이력)는 지우지 않는다 | 0 · 1 · 3 |
+| `sync ENV` | 모든 프로필 행: 살아 있는 프로필(프로필 활성 + 구성원 활성)은 관리 블록을 다시 쓰고 `runtime_profile_synced`(개수만 감사), 그 밖(회수·구성원 정지·퇴사)은 관리 블록·토큰 파일·경로를 지운다 | 0 · 1 일부 실패 · 3 DB |
+| `check ENV` | 파일 수준 read-back(§12.4) — 프로필마다 `PASS`/`FAIL (분류)` 한 줄, 끝에 `Profiles: live=N used=N failed=N` | 0 · 1 · 3 |
+| `list ENV` | 프로필·플랫폼·구성원·상태·토큰(`bound`·`used`)·동기화 여부 | 0 · 3 |
+
+설정(프로세스 환경 + `ENV`): `OAOS_COMPANY_HERMES_BIN`(기본 `hermes`), `OAOS_COMPANY_HERMES_HOME`(기본 `~/.hermes`, 절대 경로), `OAOS_COMPANY_PLUGIN_DIR`(기본 `~/.local/lib/oaos-company/plugins/oaos-governance`, C19가 복사), `OAOS_COMPANY_PROFILE_MAX_TOKEN_TTL`(기본 7200초, 61~86400), `OAOS_COMPANY_ORG_SLUG`. 기본 프로필 이름은 `oaos-<Project 사용자 ID 소문자, [a-z0-9_-] 밖은 ->`(64자까지). Hermes 호출은 `HERMES_HOME=<루트>`, 표준입력 없음, 출력 버림, 180초 제한.
+
+경로 갱신: 현재 목록에서 이 프로필에 대해 OAOS가 쓴 항목(`name` = `oaos-company-<프로필>`, 또는 `oaos-company-` 접두 + 같은 프로필)과, 같은 플랫폼·같은 `user_id`이고 `chat_id`·`guild_id`·`thread_id`가 없는 항목(같은 구성원의 다른 DM 경로)을 지우고 `{name, platform, user_id, profile}`을 더한다. 다른 경로(채널·서버 경로 등)는 그대로다. 쓰고 나서 다시 읽어 확인하고, `gateway.multiplex_profiles`가 `true`가 아니면 켠다.
+
+### 12.3 자격 동기화 — 짧은 수명 접근 토큰만
+
+- 읽기: 실행 역할로 `company.org_id`·`company.member_id`를 **그 프로필의 구성원**으로 두고 `company.secrets`(활성, `owner_id` = 구성원, 목적 `oauth_delegation`) 중 활성 위임(`integration_delegations`, `delegation_use_decision` = `allow`)이 가리키는 행만. C05 RLS(소유자·활성 구성원·활성 비서)가 다른 구성원 행을 돌려주지 않는다.
+- 열기: Vault 키(`ENV`의 `OAOS_COMPANY_VAULT_KEY_V<n>`)로 AES-256-GCM, 추가 데이터 = (조직, **이 구성원**, 공급자, `oauth_delegation`, `key_version`). 다른 구성원의 봉투는 열리지 않는다.
+- 내보내기: 평문 JSON의 `access_token`(공백·`#`·따옴표·`\`·`` ` ``·`$` 없는 인쇄 가능 ASCII, 8 KiB까지)과 `expires_at`(유닉스 초)만, **남은 수명 60초 초과·최대 수명(기본 7200초) 이하**일 때만. `refresh_token`·그 밖 필드·만료 없는 토큰·장수명 토큰은 Vault에 남는다. 만료된 토큰은 다음 동기화(타이머 5분)에서 지워진다. 갱신(refresh)은 R5 OAuth 공급자 설정과 함께 온다.
+- 쓰기: 프로필 `.env`(이 계정 소유 일반 파일, 0600, 임시 파일+fsync+이름 바꾸기)의 관리 블록 `# >>> oaos-company managed …` ~ `# <<< oaos-company managed <<<`: `OAOS_GOVERNANCE_PROFILE=<프로필>`, 공급자마다 `OAOS_CRED_<PROVIDER>_ACCESS_TOKEN`·`OAOS_CRED_<PROVIDER>_EXPIRES_AT`. 블록 밖에 같은 관리 키(`OAOS_GOVERNANCE_PROFILE`·`OAOS_GOVERNANCE_TOKEN`·`OAOS_CRED_*`)가 있으면 지운다(심은 값 제거). 다른 줄은 그대로.
+- 회수 연동(C05·C17): 구성원이 `active`에서 벗어나면(정지·퇴사·`c17_revoke_member`) 027 트리거가 **같은 트랜잭션에서** 프로필과 구성원 결속 토큰을 폐기하고, 014가 비서를, 004가 자격 봉투를 회수한다 → 플러그인은 다음 호출부터 401로 차단. 파일 정리는 다음 `sync`(타이머 ≤ 5분) 또는 `revoke`.
+
+### 12.4 read-back (`profile check`)
+
+살아 있는 프로필마다: 프로필 디렉터리(이 계정 소유, 그룹·기타 쓰기 없음)·`.env`(0600) → 관리 블록 있음 → **다른 살아 있는 구성원의 내보낼 수 있는 토큰 값이 파일 어디에도 없음**(블록 밖 포함) → 만료된 `EXPIRES_AT` 없음 → 토큰 파일(0600)의 SHA-256 = 살아 있는 구성원 결속 토큰 → `install.sh --check` → 경로(이름·플랫폼·`user_id`·프로필, `enabled`가 거짓 아님). 회수된 프로필마다: 관리 키·블록·다른 구성원 토큰 없음 → 토큰 파일 없음 → 그 프로필로 가는 경로 없음. 출력에 값은 없다(분류만).
+
+### 12.5 플러그인 변경 (D-R3-1)
+
+`oaos-governance` `__init__.py`: 설정은 `agent.secret_scope.get_secret_str`(없으면 `os.environ`), 토큰 파일 기본 경로는 `hermes_constants.get_hermes_home()`(없으면 `HERMES_HOME`/`~/.hermes`). 범위 없는 다중 프로필 읽기의 예외는 그대로 올라가 차단된다. `SHA256SUMS` 갱신. 단일 프로필(기존 R2 배치)에서는 동작이 같다.
+
+### 12.6 남은 것
+
+- Company 계정의 다중 프로필 Hermes 게이트웨이 유닛(봇 자격·`hermes-gateway.service`가 아닌 이름 — [단계 명세](company-stages.md) §8 A9)과 실제 Mattermost 두 구성원 왕복: C19 read-back의 MANUAL 행이 기다린다.
+- 접근 토큰 갱신(refresh)과 공급자 설정: R5.
+- 프로필 `config.yaml`의 모델 공급자를 LLM 게이트웨이로 고정: R4.
+
+### 12.7 시험
+
+| 시험 | 내용 | 결과(2026-12-03) |
+|---|---|---|
+| 단위 `cargo test -p oaos-company` | 기본 프로필 이름, 내보내기 규칙(수명·문자·refresh 제외), 관리 블록 교체·제거·심은 키 제거, 경로 병합(같은 구성원 DM 경로 교체·다른 경로 유지·회수), 환경 이름, 옵션 반복 거부 | 통과 |
+| `editions/company/readback/c19-readback.sql` | SQL 계약(§[단계 명세](company-stages.md) 5.2) | 스모크에서 통과 |
+| `bootstrap/tests/company-c19-smoke.sh` | 027·정의자, read-back과 회귀 2종, 모의 Hermes CLI로 `provision`(디렉터리 0700, 토큰 0600·결속·해시, 고정 플러그인·활성화, 경로·멀티플렉스, `.env` 기존 줄 유지, 본인 토큰만·refresh 없음·출력 없음, 충돌·미등록·`default` 거부, 멱등), 교차 사용(구성원 A 프로필 토큰 + 구성원 B ACTOR → 403·플러그인 차단·감사, 멀티플렉스 범위 모의로 플러그인이 자기 프로필 토큰을 씀), 만료·장수명·회전·심은 자격, 정지(즉시 401 → 동기화가 파일·경로 제거, 다른 구성원 경로 유지)·`revoke`, C19 단계 두 구현 | 통과 |

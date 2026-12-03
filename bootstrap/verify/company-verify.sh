@@ -15,12 +15,12 @@ export OAOS_LOG_NAME=${OAOS_LOG_NAME:-company}
 . "$repo_root/bootstrap/lib/common.sh"
 export OAOS_STATE_EDITION=company
 stages=()
-for n in $(seq -w 1 18); do stages+=("c$n"); done
+for n in $(seq -w 1 19); do stages+=("c$n"); done
 export OAOS_STAGES="${stages[*]}"
 
 usage() {
   printf 'Usage: bash bootstrap/verify/company-verify.sh --phase cNN --read-back
-C01 through C18 read-back implemented. Exit: 0 = passed; 1 = failed; 2 = MANUAL (waiting for a person:
+C01 through C19 read-back implemented. Exit: 0 = passed; 1 = failed; 2 = MANUAL (waiting for a person:
 safe reboot, real administrator login, external round-trip, handover evidence); 3 = BLOCKED (prerequisite gate).
 '
 }
@@ -30,7 +30,7 @@ while (($#)); do
   case $1 in
     --phase)
       (($# >= 2)) || { usage >&2; exit 1; }
-      [[ -z $phase && $2 =~ ^c(0[1-9]|1[0-8])$ ]] || { usage >&2; exit 1; }
+      [[ -z $phase && $2 =~ ^c(0[1-9]|1[0-9])$ ]] || { usage >&2; exit 1; }
       phase=$2; shift 2 ;;
     --read-back) read_back=1; shift ;;
     --help|-h) usage; exit 0 ;;

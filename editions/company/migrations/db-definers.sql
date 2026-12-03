@@ -7,7 +7,8 @@
 --
 -- A function owner needs CREATE on the function's schema, so only the
 -- maintenance account can hand a function to a role without DDL rights:
--- - console_* (011/020) and governance_* (026) definer functions ->
+-- - console_* (011/020), governance_* (026) and runtime_profile_* (027)
+--   definer functions ->
 --   oaos_company_definer, once migration 022 created that role's policies
 --   and grants;
 -- - vault_* and maintenance_* definer functions (023/024) ->
@@ -30,6 +31,7 @@ BEGIN
   LOOP
     target := CASE
       WHEN f.proname LIKE 'console\_%' OR f.proname LIKE 'governance\_%'
+           OR f.proname LIKE 'runtime\_profile\_%'
         THEN 'oaos_company_definer'
       WHEN f.proname LIKE 'vault\_%' OR f.proname LIKE 'maintenance\_%'
         THEN 'oaos_company_maintenance'

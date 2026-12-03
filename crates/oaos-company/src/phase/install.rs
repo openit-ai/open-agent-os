@@ -12,7 +12,7 @@ use super::{stages, text};
 
 pub const USAGE: &str =
     "Usage: bash editions/company/install.sh --stage cNN [--dry-run] [--status] [--help]
-Stages: c01 through c18. All stages are implemented.
+Stages: c01 through c19. All stages are implemented.
 --status reads Company checkpoints without changing the system.
 --dry-run prints the selected stage plan without changing state or the system.
 Exit: 0 = selected stage applied; 3 = prerequisite/gate blocked; 1 = error.
@@ -20,7 +20,7 @@ Database: set PGDATABASE and libpq PG* variables or PGSERVICE in the environment
 ";
 
 static STAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^c(0[1-9]|1[0-8])$").unwrap_or_else(|_| unreachable!()));
+    LazyLock::new(|| Regex::new(r"^c(0[1-9]|1[0-9])$").unwrap_or_else(|_| unreachable!()));
 
 /// The exports install.sh and company-verify.sh make before any stage runs.
 pub fn export_company(ctx: &Ctx) {
@@ -120,6 +120,7 @@ fn body(ctx: &Ctx, selected: &str, status: bool, dry_run: bool) -> i32 {
         "c16" => stages::c16(ctx),
         "c17" => stages::c17(ctx),
         "c18" => stages::c18(ctx),
+        "c19" => stages::c19(ctx),
         _ => Err(Stop::Code(1)),
     };
     let notes = text::notes(selected);
