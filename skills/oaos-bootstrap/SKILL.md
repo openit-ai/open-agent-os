@@ -148,7 +148,7 @@ Run `bash bootstrap/verify/project-verify.sh` (or `--json`) after the gates as t
 
 #### Company edition (P2)
 
-Company extends Project with the governance layer (admin console, policy, audit, vault, permission-aware knowledge index), optional connectors and multi-LLM routing. Its installer belongs to P2; report the current status instead of claiming it is available.
+Company extends Project with the governance layer (admin console, policy, audit, vault, permission-aware knowledge index), optional connectors and multi-LLM routing. Its staged installer is `editions/company/install.sh`; follow `editions/company/README.md`. Before starting, tell the user the P2 status from the repository README. Do not describe the edition as complete until the full run on a real Ubuntu LTS server is recorded there.
 
 ### Phase 4 — Verify
 
@@ -164,7 +164,7 @@ Report format (keep it tight):
 - MANUAL items still pending, and who will confirm each (the verifier lists them; rerun with `--confirm` after observing them)
 - Known gaps / next phase
 
-Report the installer stage state, then point the user to `oaos-ops` for day-2.
+Report the installer stage state, then on Linux point the user to `oaos-ops` for day-2. On macOS and Windows, tell the user that `oaos-ops` covers Linux only.
 
 ## Gate Policy (applies to every gate)
 
