@@ -4,6 +4,9 @@
 # Run with: pg_virtualenv bash -e -o pipefail bootstrap/tests/company-adapters-smoke.sh
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path: install.sh,
+# company-verify.sh and migrate.sh delegate to `oaos-company` (docs/spec/company-stages.md §9).
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN; fi
 [[ -n ${PGPORT:-} ]] || { printf 'Temporary PostgreSQL (pg_virtualenv) is required.\n' >&2; exit 3; }
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
@@ -166,7 +169,7 @@ grep -Fq 'SLACK_BOT_TOKEN=xoxb-adapters-test-0123456789' "$HOME/.config/oaos-com
 # Without a recorded round-trip with the real service the phase stays applied.
 code=0
 bash "$verify" --phase c11 --read-back > "$temp_root/slack-manual" || code=$?
-[[ $code == 3 ]] || fail 'C11 verified without an external round-trip'
+[[ $code == 2 ]] || fail 'C11 without an external round-trip must stay MANUAL (exit 2)'
 grep -Fq 'Summary: PASS=6 FAIL=0 MANUAL=1 SKIP=0' "$temp_root/slack-manual" || fail 'C11 MANUAL summary'
 [[ $(python3 - "$HOME/.oaos-install/company-state.json" <<'PY'
 import json, sys

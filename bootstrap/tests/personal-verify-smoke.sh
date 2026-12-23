@@ -5,6 +5,10 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 for name in ${!OAOS_@}; do unset "$name"; done
+# Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
+export OAOS_BIN_OFFLINE=1
+# SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
+if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA
 export OAOS_TEST_MODE=1 OAOS_TEST_PLATFORM=linux OAOS_ALLOW_FORK=1
 real_python=$(command -v python3)
@@ -19,7 +23,7 @@ done
 chmod 700 "$HOME/.hermes"
 printf 'TELEGRAM_BOT_TOKEN=123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' > "$HOME/.hermes/.env"
 chmod 600 "$HOME/.hermes/.env"
-printf 'model:\n  default: test\napi_key: ${OPENAI_API_KEY}\nmax_tokens: 4096\n' > "$HOME/.hermes/config.yaml"
+printf 'model:\n  default: test\napi_key: ${OPENAI_API_KEY}\nmax_tokens: 4096\n  # api_key: "your-api-key-here"\n#   sudo_password: "your-password-here"\n' > "$HOME/.hermes/config.yaml"
 printf '[Timer]\n' > "$HOME/.config/systemd/user/oaos-gateway-watchdog.timer"
 git init -q -b main "$HOME/data/wiki"
 printf 'wiki\n' > "$HOME/data/wiki/index.md"
@@ -267,6 +271,7 @@ chmod 700 "$temp_root/native-bin/"*
   export PATH="$temp_root/native-bin:$PATH" HERMES_HOME="$HOME/.hermes"
   # shellcheck disable=SC2030
   export OAOS_TEST_MODE=1 OAOS_TEST_PLATFORM=windows-gitbash
+  unset OAOS_BIN  # the host binary cannot use the mocked Windows paths
   export REAL_PYTHON="$real_python" MOCK_PYTHON_ARGV="$temp_root/python.args"
   export REAL_GIT="$real_git" MOCK_GIT_ARGV="$temp_root/git.args"
   export MOCK_HERMES_INSTALLED="$temp_root/hermes-installed"
@@ -293,6 +298,7 @@ PY
   # shellcheck source=bootstrap/lib/platform.sh
   . "$repo_root/bootstrap/lib/platform.sh"
   OAOS_PLATFORM=windows-gitbash
+  unset OAOS_BIN  # the host binary cannot use the mocked Windows paths
   export OAOS_PLATFORM
   have_cmd() { [[ $1 != jq ]] && command -v "$1" >/dev/null 2>&1; }
   platform_secret_protect() { :; }

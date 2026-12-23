@@ -65,7 +65,7 @@ Completion: backup artifact(s) confirmed on disk with sizes shown.
 1. Backup first (previous procedure) — always.
 2. `hermes update` — applies with the configured pre-update safety (`updates.pre_update_backup`).
 3. After update: `hermes doctor`, `hermes gateway status`, and a chat round-trip.
-4. If something regressed: `hermes import` from the latest backup, then report.
+4. If something regressed: report it, and restore with `hermes import` from the latest backup only after the user explicitly approves.
 
 Completion: version before/after recorded; post-update checks pass; rollback path known.
 

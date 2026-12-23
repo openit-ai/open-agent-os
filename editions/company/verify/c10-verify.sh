@@ -76,8 +76,15 @@ company_c10_verify() {
     printf 'Summary: PASS=0 FAIL=1 MANUAL=0 SKIP=0\n'
     return 1
   }
-  grep -Fq 'ExecStart=/usr/bin/python3 ' "$unit_file" 2>/dev/null &&
-    grep -Fq 'console_app.py' "$unit_file" 2>/dev/null || {
+  # The unit runs either the Python console or the verified `oaos-company serve` copy that C10
+  # installed next to it (ADR 0003 R3-b); the copy must still list the command.
+  local service_bin="$HOME/.local/lib/oaos-company/oaos-company"
+  if grep -Fxq "ExecStart=$service_bin serve" "$unit_file" 2>/dev/null; then
+    [[ -x $service_bin ]] && "$service_bin" help 2>/dev/null | grep -Fq 'oaos-company serve'
+  else
+    grep -Fq 'ExecStart=/usr/bin/python3 ' "$unit_file" 2>/dev/null &&
+      grep -Fq 'console_app.py' "$unit_file" 2>/dev/null
+  fi || {
     printf '%-30s FAIL\n' 'Console unit ExecStart'
     printf 'Summary: PASS=0 FAIL=1 MANUAL=0 SKIP=0\n'
     return 1
@@ -154,7 +161,7 @@ company_c10_verify() {
     printf 'Summary: PASS=4 FAIL=0 MANUAL=1 SKIP=0\n'
     stage_mark c10 applied 'C10 G10 SQL contract passed; real administrator login over HTTPS pending'
     info 'Open the HTTPS G10 link, confirm the administrator and two mappings, then rerun the read-back.'
-    return 3
+    return 2  # MANUAL: waiting for a person (ADR 0003 §4)
   fi
   # The contract must have passed on this E before G10 completed (MANUAL run).
   if [[ ! -s $HOME/.config/oaos-company/g10-contract-passed ]]; then

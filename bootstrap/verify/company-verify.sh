@@ -4,18 +4,24 @@
 set -Eeuo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# The Rust tool (`oaos-company verify`, docs/spec/company-stages.md §9) runs the same steps when a
+# verified binary lists the command; this Shell stays as the fallback (R4 removes it).
+# shellcheck source=editions/company/lib/delegate.sh
+. "$repo_root/editions/company/lib/delegate.sh"
+company_delegate 'verify --phase' 'verify' ${1+"$@"}
 # Company runs log to ~/.oaos/logs/company-<date>.log, not the shared install log.
 export OAOS_LOG_NAME=${OAOS_LOG_NAME:-company}
 # shellcheck source=bootstrap/lib/common.sh
 . "$repo_root/bootstrap/lib/common.sh"
 export OAOS_STATE_EDITION=company
 stages=()
-for n in $(seq -w 1 17); do stages+=("c$n"); done
+for n in $(seq -w 1 18); do stages+=("c$n"); done
 export OAOS_STAGES="${stages[*]}"
 
 usage() {
   printf 'Usage: bash bootstrap/verify/company-verify.sh --phase cNN --read-back
-C01 through C17 read-back implemented. Exit: 0 = passed; 3 = prerequisite/manual pending; 1 = failed.
+C01 through C18 read-back implemented. Exit: 0 = passed; 1 = failed; 2 = MANUAL (waiting for a person:
+safe reboot, real administrator login, external round-trip, handover evidence); 3 = BLOCKED (prerequisite gate).
 '
 }
 phase=''
@@ -24,7 +30,7 @@ while (($#)); do
   case $1 in
     --phase)
       (($# >= 2)) || { usage >&2; exit 1; }
-      [[ -z $phase && $2 =~ ^c(0[1-9]|1[0-7])$ ]] || { usage >&2; exit 1; }
+      [[ -z $phase && $2 =~ ^c(0[1-9]|1[0-8])$ ]] || { usage >&2; exit 1; }
       phase=$2; shift 2 ;;
     --read-back) read_back=1; shift ;;
     --help|-h) usage; exit 0 ;;

@@ -1,6 +1,28 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# The Rust implementation (`oaos migrate personal-to-project`, docs/spec/oaos-cli.md §19) does the
+# same. Use it when a verified binary has that command; otherwise the Shell code below runs.
+# A dry run never downloads a binary. OAOS_INSTALL_SHELL=1 keeps the Shell code (comparison
+# tests). Keep syntax compatible with macOS Bash 3.2.
+oaos_migrate_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=bootstrap/lib/platform.sh
+. "$oaos_migrate_root/bootstrap/lib/platform.sh"
+# shellcheck source=bootstrap/lib/oaos-bin.sh
+. "$oaos_migrate_root/bootstrap/lib/oaos-bin.sh"
+oaos_migrate_delegate() {
+  local arg bin offline=${OAOS_BIN_OFFLINE:-0}
+  [[ ${OAOS_INSTALL_SHELL:-0} != 1 ]] || return 0
+  os_detect >/dev/null 2>&1 || return 0
+  for arg in ${1+"$@"}; do [[ $arg != --dry-run ]] || offline=1; done
+  bin=$(OAOS_BIN_OFFLINE=$offline oaos_bin_for migrate personal-to-project 2>/dev/null) || return 0
+  [[ -n $bin ]] || return 0
+  OAOS_REPO_ROOT=$oaos_migrate_root
+  export OAOS_REPO_ROOT
+  exec "$bin" migrate personal-to-project ${1+"$@"}
+}
+oaos_migrate_delegate ${1+"$@"}
+
 source_host=''
 source_root=''
 source_hermes_home=''
@@ -147,11 +169,12 @@ done
 
 # 2. Stop the gateway so it does not read half-swapped files.
 gateway_was_running=0
+# shellcheck source=bootstrap/lib/platform.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/bootstrap/lib/platform.sh"
 gateway_running() {
   local status
   status=$(hermes gateway status 2>/dev/null) || return 1
-  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null &&
-    ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped' >/dev/null
+  platform_gateway_status_text_running "$status"
 }
 if command -v hermes >/dev/null 2>&1 && gateway_running; then
   hermes gateway stop >/dev/null 2>&1 || { printf 'Could not stop the Hermes gateway; nothing was swapped.\n' >&2; exit 1; }

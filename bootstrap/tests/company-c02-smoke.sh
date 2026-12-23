@@ -3,6 +3,9 @@
 # Company edition: see LICENSE-COMPANY at the repository root.
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path: install.sh,
+# company-verify.sh and migrate.sh delegate to `oaos-company` (docs/spec/company-stages.md §9).
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN; fi
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
@@ -146,7 +149,7 @@ code=0
 bash "$install" --stage c02 --dry-run > "$temp_root/dry" || code=$?
 [[ $code == 0 && ! -e $temp_root/calls ]] || fail 'dry-run made changes'
 code=0
-bash "$install" --stage c18 --dry-run >/dev/null 2>&1 || code=$?
+bash "$install" --stage c19 --dry-run >/dev/null 2>&1 || code=$?
 [[ $code == 1 ]] || fail 'invalid stage accepted'
 code=0
 bash "$install" --stage c02 --stage c02 >/dev/null 2>&1 || code=$?
@@ -187,7 +190,7 @@ bash "$install" --stage c02 > /dev/null || fail 'rerun'
 [[ $(grep -Fc 'reload' "$OAOS_C02_CALLS") == 1 ]] || fail 'unneeded reload'
 code=0
 bash "$verify" --phase c02 --read-back > "$temp_root/verify-before" || code=$?
-[[ $code == 3 ]] || fail 'same-boot read-back should wait'
+[[ $code == 2 ]] || fail 'same-boot read-back should wait for the safe reboot (MANUAL, exit 2)'
 printf 'prior-boot-id\n' > "$HOME/.config/oaos-company/initial-boot-id"
 env -i PATH="$PATH" HOME="$HOME" OAOS_C02_CALLS="$OAOS_C02_CALLS" OAOS_NO_LOG_FILE=1 bash "$verify" --phase c02 --read-back > "$temp_root/verify-after" || fail 'post-reboot read-back mock with fresh environment'
 python3 - "$HOME/.oaos-install/company-state.json" <<'PY' || fail 'verified state'

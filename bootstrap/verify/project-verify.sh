@@ -8,10 +8,28 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$repo_root/bootstrap/lib/platform.sh"
 # shellcheck source=bootstrap/lib/secret.sh
 . "$repo_root/bootstrap/lib/secret.sh"
+# shellcheck source=bootstrap/lib/verify-report.sh
+. "$repo_root/bootstrap/lib/verify-report.sh"
 # shellcheck source=bootstrap/lib/mail.sh
 . "$repo_root/bootstrap/lib/mail.sh"
 # shellcheck source=editions/project/lib.sh
 . "$repo_root/editions/project/lib.sh"
+
+# The Rust verifier (`oaos verify project`, docs/spec/oaos-cli.md §20) runs every check the
+# same way. Use it when a verified binary has that command; otherwise this Shell code runs.
+# OAOS_VERIFY_SHELL=1 keeps this Shell code (comparison tests). Keep syntax compatible with
+# macOS Bash 3.2.
+oaos_verify_delegate() {
+  local bin
+  [[ ${OAOS_VERIFY_SHELL:-0} != 1 ]] || return 0
+  os_detect >/dev/null 2>&1 || return 0
+  bin=$(oaos_bin_for verify project 2>/dev/null) || return 0
+  [[ -n $bin ]] || return 0
+  OAOS_REPO_ROOT=$repo_root
+  export OAOS_REPO_ROOT
+  exec "$bin" verify project ${1+"$@"}
+}
+oaos_verify_delegate ${1+"$@"}
 
 json=0
 offline=0
@@ -59,20 +77,14 @@ os_detect >/dev/null || exit 3
 
 home=$(oaos_home)
 hermes_home=$(platform_hermes_home)
-labels=()
-statuses=()
-evidence=()
-record() { labels+=("$1"); statuses+=("$2"); evidence+=("$3"); }
-manual_or_confirmed() {
-  if [[ $confirmed == *" $2 "* ]]; then record "$1" PASS "Owner confirmed: $3"
-  else record "$1" MANUAL "$4"; fi
-}
 cleanup_verify_temp() { [[ -z ${doctor_dir:-} ]] || rm -rf -- "$doctor_dir"; }
 trap cleanup_verify_temp EXIT
 config_value() { hermes config get --raw "$1" 2>/dev/null || true; }
 # File mode and owner, read as root when the file is not readable by this account.
 mode_owner() { run_root stat -c '%a %U' "$1" 2>/dev/null || true; }
 have_hermes=0
+oaos_hermes_path
+[[ ${OAOS_DRY_RUN:-0} == 1 ]] || oaos_bin_for redact >/dev/null 2>&1 || true
 have_cmd hermes && have_hermes=1
 stack="$home/oaos/stack"
 stack_get() {
@@ -157,17 +169,24 @@ if [[ -d $home/data/wiki/.git ]] && git -C "$home/data/wiki" log -1 --format=%h 
 else record 'Wiki repository' FAIL 'Wiki git repository or seed commit absent'; fi
 
 config_files=("$hermes_home/SOUL.md" "$hermes_home/memories/USER.md" "$hermes_home/memories/MEMORY.md")
-missing=0
-for file in "${config_files[@]}"; do [[ -f $file ]] || missing=1; done
+missing=0 unreadable=0
+for file in "${config_files[@]}"; do [[ -f $file ]] || missing=1; [[ -r $file ]] || unreadable=1; done
+config_native=()
+for file in "${config_files[@]}"; do config_native+=("$(oaos_native_path "$file")"); done
 if ((missing)); then record 'Harness files' FAIL 'SOUL, USER, or MEMORY file absent'
-elif grep -Eq '(sk-|ghp_)[A-Za-z0-9_-]+|[0-9]{8,10}:[A-Za-z0-9_-]{35,}' "${config_files[@]}"; then
+# An unreadable file cannot be scanned (and `cat` under pipefail would end the run).
+elif ((unreadable)); then record 'Harness files' FAIL 'SOUL, USER, or MEMORY file is unreadable; secret scan not run'
+elif harness_hits=$(oaos_secret_scan "${config_native[@]}" || cat "${config_files[@]}" | { grep -Ec '(sk-|ghp_)[A-Za-z0-9_-]+|[0-9]{8,10}:[A-Za-z0-9_-]{35,}' || true; }) &&
+     [[ $harness_hits != 0 ]]; then
   record 'Harness files' FAIL 'Secret-like value found in a harness file (content hidden)'
 else record 'Harness files' PASS 'SOUL, USER, MEMORY exist; no token-like values found'; fi
 
-# Keep these patterns in sync with common.sh redact; never print matches.
+# Never print matches.
 if [[ ! -e $home/.oaos && ! -e $home/.oaos-install ]]; then
   record 'Secret hygiene' SKIP 'Scan targets absent; nothing to scan'
 else
+  # One pattern list: oaos scan-secrets (crates/oaos-shared/src/secrets.rs); Python only without the binary.
+  if ! hits=$(oaos_secret_scan --exclude backups --exclude cache "$(oaos_native_path "$home/.oaos")" "$(oaos_native_path "$home/.oaos-install")"); then
   hits=$(python3 - "$home/.oaos" "$home/.oaos-install" <<'PY'
 import pathlib, re, sys
 pattern = re.compile(
@@ -193,6 +212,7 @@ for root in map(pathlib.Path, sys.argv[1:]):
 print(total)
 PY
   )
+  fi
   if [[ $hits == 0 ]]; then record 'Secret hygiene' PASS '0 secret-like matches in logs and state (backups excluded)'
   else record 'Secret hygiene' FAIL "$hits secret-like match(es) in logs or state; content hidden"; fi
 fi
@@ -203,8 +223,14 @@ elif platform_secret_check "$env_file"; then record 'Hermes .env protected' PASS
 else record 'Hermes .env protected' FAIL 'Hermes .env is readable by others or owned by another account'; fi
 
 config_yaml="$hermes_home/config.yaml"
+# Commented lines are Hermes' own examples ("your-api-key-here"), not stored secrets.
+config_live=''
+[[ -f $config_yaml && -r $config_yaml ]] && config_live=$(grep -Ev '^[[:space:]]*#' "$config_yaml" || true)
 if [[ ! -f $config_yaml ]]; then record 'Config secret-free' FAIL 'config.yaml is absent'
-elif grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?[^[:space:]"'"'"'$][^[:space:]"'"'"']{7,}' "$config_yaml"; then
+# An unreadable config.yaml is not secret-free: it was never scanned.
+elif [[ ! -r $config_yaml ]]; then record 'Config secret-free' FAIL 'config.yaml is unreadable; secret scan not run'
+elif cfg_hits=$(oaos_secret_scan --ignore-comments "$(oaos_native_path "$config_yaml")" || { if grep -Eiq '(sk-|ghp_|nous_|AIza|xoxb-|AKIA|vck_)[A-Za-z0-9_-]{8,}|[0-9]{8,10}:[A-Za-z0-9_-]{35,}|(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?[^[:space:]"'"'"'$][^[:space:]"'"'"']{7,}' <<< "$config_live"; then echo 1; else echo 0; fi; }) &&
+     [[ $cfg_hits != 0 ]]; then
   record 'Config secret-free' FAIL 'Secret-like value found in config.yaml (content hidden); move it to the .env'
 else record 'Config secret-free' PASS 'No secret-like values in config.yaml'; fi
 
@@ -364,6 +390,8 @@ if [[ -z $mm_token ]]; then record 'Mattermost bot' FAIL 'MATTERMOST_TOKEN is no
 elif result=$(project_mattermost_bot_check "$mm_token"); then record 'Mattermost bot' PASS "Token authenticated: $result"
 else record 'Mattermost bot' FAIL "Token rejected: $result"; fi
 mm_users=$(project_env_get MATTERMOST_ALLOWED_USERS || true)
+# Without a bot token the reason is "no bot token", not an earlier check's result.
+result=''
 if [[ -z $mm_users ]] || ! project_valid_mattermost_ids "$mm_users"; then
   record 'Mattermost allowlist' FAIL 'MATTERMOST_ALLOWED_USERS is missing or not a list of Mattermost user IDs'
 elif [[ -n $mm_token ]] && result=$(project_mattermost_ids_exist "$mm_token" "$mm_users"); then
@@ -422,6 +450,29 @@ if [[ ! -f $home/.config/systemd/user/oaos-portal.service ]]; then
 elif result=$(project_portal_health); then
   record 'Portal service' PASS "oaos-portal answers on 127.0.0.1:$project_portal_port ($result)"
 else record 'Portal service' FAIL "oaos-portal does not answer on 127.0.0.1:$project_portal_port"; fi
+# The managed unit runs one of the two programs the portal stage installs (the verified
+# oaos-portal binary or the Python fallback), owner-only, with the managed settings.
+portal_unit="$home/.config/systemd/user/oaos-portal.service"
+portal_user=$(id -un)
+portal_exec=$(sed -n 's/^ExecStart=//p' "$portal_unit" 2>/dev/null || true)
+case $portal_exec in
+  "$portal_exec_binary") portal_program="$portal_home/bin/oaos-portal"; portal_kind='the oaos-portal binary' ;;
+  "$portal_exec_python") portal_program="$portal_home/bin/oaos-portal.py"; portal_kind='the Python fallback' ;;
+  *) portal_program='' ;;
+esac
+if [[ ! -f $portal_unit ]]; then
+  record 'Portal program' FAIL 'oaos-portal user unit absent; run the portal stage'
+elif [[ $(head -n 1 "$portal_unit") != '# OAOS Project managed unit'* || -z $portal_program ]]; then
+  record 'Portal program' FAIL "oaos-portal.service is not the managed unit (one ExecStart: $portal_exec_binary or $portal_exec_python); rerun portal"
+elif ! grep -Fxq 'Environment=OAOS_PORTAL_HOME=%h/oaos/portal' "$portal_unit" || ! grep -Fxq "Environment=OAOS_PORTAL_PORT=$project_portal_port" "$portal_unit" ||
+     ! grep -Fxq 'UMask=0077' "$portal_unit" || ! grep -Fxq 'NoNewPrivileges=yes' "$portal_unit" || ! grep -Fxq 'Restart=on-failure' "$portal_unit"; then
+  record 'Portal program' FAIL 'oaos-portal.service lacks the managed data directory, port, UMask, NoNewPrivileges or restart policy; rerun portal'
+elif [[ $(stat -c '%a %U' "$portal_unit" 2>/dev/null || true) != "644 $portal_user" ]]; then
+  record 'Portal program' FAIL "oaos-portal.service must be 644 and owned by $portal_user; rerun portal"
+elif [[ $(stat -c '%a %U' "$portal_home/bin" 2>/dev/null || true) != "700 $portal_user" || -L $portal_program || ! -f $portal_program ||
+        $(stat -c '%a %U' "$portal_program" 2>/dev/null || true) != "700 $portal_user" ]]; then
+  record 'Portal program' FAIL "$portal_program must be a regular file, 700, in a 700 directory, owned by $portal_user; rerun portal"
+else record 'Portal program' PASS "ExecStart runs $portal_kind $portal_program (700)"; fi
 if [[ $(stat -c '%a' "$portal_home" 2>/dev/null || true) == 700 && $(stat -c '%a %U' "$portal_home/portal.db" 2>/dev/null || true) == "600 $(id -un)" ]]; then
   record 'Portal data' PASS "$portal_home is 700 and portal.db is 600"
 else record 'Portal data' FAIL "$portal_home must be 700 and portal.db 600 (owner only)"; fi
@@ -442,33 +493,5 @@ else record 'Portal route' FAIL 'The portal HTTPS route to /api/portal/ failed; 
 manual_or_confirmed 'Portal approval flow' portal-flow 'an application was approved from Mattermost and the result mail arrived' \
   'Apply on the portal, approve from the Mattermost DM, and check the code and result mails; rerun with --confirm portal-flow'
 
-pass=0 fail=0 manual=0 skip=0
-for status in "${statuses[@]}"; do
-  case $status in PASS) ((pass+=1));; FAIL) ((fail+=1));; MANUAL) ((manual+=1));; SKIP) ((skip+=1));; esac
-done
-
-if ((json)); then
-  for i in "${!labels[@]}"; do
-    printf '%s\t%s\t%s\t%s\n' "$((i+1))" "${labels[$i]}" "${statuses[$i]}" "${evidence[$i]}"
-  done | oaos_python -c '
-import json, sys
-rows = []
-for line in sys.stdin:
-    number, label, status, evidence = line.rstrip("\n").split("\t", 3)
-    rows.append(dict(number=int(number), check=label, status=status, evidence=evidence))
-summary = {key: sum(row["status"] == key for row in rows) for key in ("PASS", "FAIL", "MANUAL", "SKIP")}
-print(json.dumps({"checks": rows, "summary": summary}, ensure_ascii=False))
-'
-else
-  printf '%-3s %-22s %-7s %s\n' '#' CHECK RESULT EVIDENCE
-  for i in "${!labels[@]}"; do
-    printf '%-3s %-22s %-7s %s\n' "$((i+1))" "${labels[$i]}" "${statuses[$i]}" "${evidence[$i]}"
-  done
-  printf 'Summary: PASS=%s FAIL=%s MANUAL=%s SKIP=%s\n' "$pass" "$fail" "$manual" "$skip"
-  if ((fail == 0 && manual > 0)); then
-    printf 'MANUAL pending: %s check(s) need human evidence; installation is not complete until they pass.\n' "$manual"
-  fi
-fi
-if ((fail > 0)); then exit 1; fi
-if ((manual > 0)); then exit 2; fi
-exit 0
+verify_report "$json"
+exit $?

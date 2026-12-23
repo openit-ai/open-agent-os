@@ -26,10 +26,16 @@ confidence-threshold = 0.9
 # Allow-list entries stay even before a dependency uses them.
 unused-allowed-license = "allow"
 
+# BUSL-1.1 is never allowed for dependencies. The only BUSL-1.1 crate is the Company
+# crate itself (crates/oaos-company, LICENSE-COMPANY, ADR 0003 §4), named here.
+[[licenses.exceptions]]
+crate = "oaos-company"
+allow = ["BUSL-1.1"]
+
 [licenses.private]
-# Workspace crates are not published (publish = false); Company crates carry
-# BUSL-1.1 and are checked by the repository license files instead.
-ignore = true
+# Workspace crates are checked too (2026-12-03, R3-a): Apache-2.0 crates against the allow
+# list, the Company crate through the exception above. A BUSL-1.1 license anywhere else fails.
+ignore = false
 
 [bans]
 multiple-versions = "warn"

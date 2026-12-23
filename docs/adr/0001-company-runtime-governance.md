@@ -1,6 +1,7 @@
 # ADR 0001 — Company 런타임 거버넌스 연결 (O2·O3)
 
-- 상태: **제안(Proposed)** — Hermes 설계 검토 후 승인 시 `docs/architecture.md` §4.3·§6과 `docs/company-design.md`에 반영
+- 상태: **승인(Accepted)** — 2026-12-02 마스터 승인. 구현은 ADR 0003 R3(Company Rust 서비스)에서 한다: 거버넌스 API·OAuth 콜백·Slack 이벤트는 Rust Company 서비스에, `oaos-governance` 플러그인은 Hermes 인터페이스상 Python 얇은 클라이언트로 둔다. `docs/architecture.md` §4.3·§6·`docs/company-design.md` 반영은 R3 첫 PR에서 한다
+- ~~상태: 제안(Proposed) — Hermes 설계 검토 후 승인 시 반영~~
 - 날짜: 2026-11-17
 - 관련: `docs/company-design.md` §10 O2(런타임 미연결)·O3(OAuth·Slack 이벤트 미구현), `docs/architecture.md` §4.3·§6
 - 근거 조사: Hermes Agent 소스(커밋 `3b42157858`, 2026-11-09)의 플러그인·게이트웨이 확장 지점
@@ -22,7 +23,7 @@ Company 거버넌스(정책 판정·JIT 승인·감사·개인 자격 격리·LL
 | OAuth·Slack 이벤트 수신 | 게이트웨이에 범용 HTTP 라우트 없음. 플러그인 OAuth는 프로필 단위 CLI 로그인 | **별도 서비스** |
 | 배포 | `hermes plugins install owner/repo --ref <sha> --enable`, 프로필마다 설치. 문서화된 `PluginContext`·훅은 하위 호환(최소 2개 마이너 릴리스 폐기 예고) | 사용 |
 
-## 3. 결정 (제안)
+## 3. 결정
 
 **Hermes 플러그인 1개 + 기존 Company 서비스 확장 + 구성원별 프로필**을 조합한다. 지원되는 확장 지점만 쓰고 Hermes 내부를 패치하지 않는다.
 
@@ -107,3 +108,16 @@ Company 서비스(127.0.0.1:8765 / nginx /company/) ── 콘솔 + 거버넌스
 | R5 | OAuth 콜백·Slack 이벤트 → 왕복 증거 | C11~C14 verified 경로(실서비스는 V3) |
 
 새 Company Phase 번호(C18~)와 게이트 영향은 R1 착수 전 `docs/company-plan.md`에 반영한다.
+
+### 6.1 구현 상태 (2026-12-03, ADR 0003 R3-c)
+
+| 단계 | 상태 | 근거 |
+|---|---|---|
+| R1 | **구현** — `oaos-company serve`의 `~/.config/oaos-company/governance.sock`(0600, TCP·nginx에는 없음), 프로필별 서비스 토큰(SHA-256만 저장, `oaos-company governance issue|revoke|list`), `/authorize`·`/approvals`·`/approvals/{id}`·`/route`·`/audit`, 요청마다 `company.request_id` GUC, 실패 시 거부. 결정은 콘솔 `/company/console/approvals`에서 다른 관리자만(C07 `decide_approval`). 도구 액션 기본 정책 묶음(읽기 allow·쓰기/외부/실행 approval·관리/자격 deny, MCP는 기본 거부). 마이그레이션 025(D-DB1·D-DB2)·026 | [서비스 명세 §11](../spec/company-service.md), 단위 시험, `company-governance-smoke.sh`, `c18-readback.sql` |
+| R2 | **구현** — `editions/company/plugins/oaos-governance`(Python 표준 라이브러리, `pre_tool_call`·`post_tool_call`·`on_session_start`·`on_session_end`·`llm_request`), `pending`은 §3.4 메시지로 `block`, `SHA256SUMS` 해시 고정 설치·`--check` read-back. Hermes 0.23.4 실제 로더 적재 확인 | [플러그인 README](../../editions/company/plugins/oaos-governance/README.md), 모의 Hermes 컨텍스트 스모크(실제 API·소켓 없을 때 차단) |
+| C18 단계 연결 | **구현(R3-d, 2026-12-03)** — `install.sh --stage c18`·`company-verify --phase c18 --read-back`, 단계 이름 문법 `c01`~`c18`(공용 Shell·`evidence.py`·공유 상태 크레이트 `oaos-shared`). 마이그레이션은 C10 이후 모든 단계가 적용 | [단계 명세](../spec/company-stages.md) §4.2·§5.1, `company-governance-smoke.sh` §8 |
+| R3 | 미착수 — 구성원 프로필 자동화(`profile_routes`)·Vault → 프로필 단기 토큰 동기화·회수. 지금은 운영자가 프로필마다 토큰 발급·플러그인 설치 | — |
+| R4 | 미착수 — LLM 게이트웨이. 지금 `/route`는 `model`만 바꾸고 거부·오류 시 `oaos-route-denied`로 바꿀 뿐 공급자 호출을 막는 지점은 없다 | — |
+| R5 | 미착수 — OAuth 콜백·Slack 이벤트 → 왕복 증거(O3) | — |
+
+구현 중 확인한 사실(§2 갱신): Hermes 0.23.4에서 `pre_tool_call` 예외·시간 초과는 차단, `llm_request` 미들웨어는 동기 호출·예외 시 요청을 그대로 보낸다(fail-open) — 그래서 플러그인이 오류 시 모델을 존재하지 않는 이름으로 바꾼다. `on_session_end`는 턴마다 호출된다. MCP 도구 이름은 `mcp__<server>__<tool>`, toolset은 `mcp-<server>`.

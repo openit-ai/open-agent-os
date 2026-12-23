@@ -23,3 +23,11 @@ installed E hosts; this README states their license. Later files (019+) and
 `011_console_g10_setup.sql` was `011_company_console.sql`. Its content and
 checksum are unchanged, so an E that applied it under the old name keeps
 verifying.
+
+## Runtime governance (025, 026)
+
+`025_console_code_reissue.sql` and `026_governance_api.sql` amend version 11
+(`-- oaos-applied-with: 11`), so C10 and every later phase applies them.
+026 adds `governance_*` SECURITY DEFINER functions; `db-definers.sql` hands
+them to `oaos_company_definer` like the `console_*` functions
+(docs/spec/company-service.md §11).

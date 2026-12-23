@@ -3,6 +3,29 @@
 # Company edition: see LICENSE-COMPANY at the repository root.
 set -Eeuo pipefail
 
+# The Rust port (`oaos-company migrate project-to-company`, docs/spec/company-vault.md §M) runs
+# the same migration and checks every source before it replaces anything (D-P3). Use it when a
+# verified binary has that command; otherwise the Shell code below runs unchanged. A dry run
+# never downloads a binary. OAOS_COMPANY_SHELL=1 keeps the Shell code (comparison tests).
+# Keep syntax compatible with macOS Bash 3.2.
+oaos_migrate_repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=bootstrap/lib/platform.sh
+. "$oaos_migrate_repo_root/bootstrap/lib/platform.sh"
+# shellcheck source=bootstrap/lib/oaos-bin.sh
+. "$oaos_migrate_repo_root/bootstrap/lib/oaos-bin.sh"
+oaos_migrate_delegate() {
+  local arg bin offline=${OAOS_BIN_OFFLINE:-0}
+  [[ ${OAOS_COMPANY_SHELL:-0} != 1 ]] || return 0
+  os_detect >/dev/null 2>&1 || return 0
+  for arg in ${1+"$@"}; do [[ $arg != --dry-run ]] || offline=1; done
+  bin=$(OAOS_BIN_OFFLINE=$offline oaos_company_bin_for migrate project-to-company 2>/dev/null) || return 0
+  [[ -n $bin ]] || return 0
+  OAOS_REPO_ROOT=$oaos_migrate_repo_root
+  export OAOS_REPO_ROOT
+  exec "$bin" migrate project-to-company ${1+"$@"}
+}
+oaos_migrate_delegate ${1+"$@"}
+
 source_host=''
 dry_run=0
 include_config=0

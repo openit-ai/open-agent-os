@@ -52,7 +52,7 @@ company_c17_verify() {
   if [[ -z $handover ]]; then
     printf '%-30s MANUAL\n' 'Persisted handover evidence'
     printf 'Summary: PASS=0 FAIL=0 MANUAL=1 SKIP=0\n'
-    return 3
+    return 2  # MANUAL: waiting for a person (ADR 0003 §4)
   fi
   IFS='|' read -r handover_state service_state reboot_verified boot_id previous_boot_id <<< "$handover"
   if [[ $handover_state != verified || $service_state != active ||
@@ -60,7 +60,7 @@ company_c17_verify() {
         $boot_id == "$previous_boot_id" ]]; then
     printf '%-30s MANUAL\n' 'Persisted handover evidence'
     printf 'Summary: PASS=0 FAIL=0 MANUAL=1 SKIP=0\n'
-    return 3
+    return 2  # MANUAL: waiting for a person (ADR 0003 §4)
   fi
   current_boot=$(tr -d '\r\n' < /proc/sys/kernel/random/boot_id 2>/dev/null || true)
   if [[ -z $current_boot ]]; then
@@ -115,7 +115,7 @@ company_c17_verify() {
   if [[ ! $missing =~ ^0$ ]]; then
     printf '%-30s MANUAL\n' 'External round-trip evidence'
     printf 'Summary: PASS=0 FAIL=0 MANUAL=1 SKIP=0\n'
-    return 3
+    return 2  # MANUAL: waiting for a person (ADR 0003 §4)
   fi
 
   if [[ $(systemctl --user is-enabled oaos-company.service 2>/dev/null || true) != enabled ||

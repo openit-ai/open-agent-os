@@ -7,8 +7,9 @@
 --
 -- A function owner needs CREATE on the function's schema, so only the
 -- maintenance account can hand a function to a role without DDL rights:
--- - console_* definer functions (011/020) -> oaos_company_definer, once
---   migration 022 created that role's policies and grants;
+-- - console_* (011/020) and governance_* (026) definer functions ->
+--   oaos_company_definer, once migration 022 created that role's policies
+--   and grants;
 -- - vault_* and maintenance_* definer functions (023/024) ->
 --   oaos_company_maintenance (BYPASSRLS, NOLOGIN, explicit grants only).
 -- The read-back (company_db_runtime_boundary) fails while any SECURITY DEFINER
@@ -28,7 +29,8 @@ BEGIN
      WHERE n.nspname = 'company' AND p.prosecdef
   LOOP
     target := CASE
-      WHEN f.proname LIKE 'console\_%' THEN 'oaos_company_definer'
+      WHEN f.proname LIKE 'console\_%' OR f.proname LIKE 'governance\_%'
+        THEN 'oaos_company_definer'
       WHEN f.proname LIKE 'vault\_%' OR f.proname LIKE 'maintenance\_%'
         THEN 'oaos_company_maintenance'
     END;

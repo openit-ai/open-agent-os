@@ -15,8 +15,7 @@ company_c05_verify() {
     warn 'C05 has not been applied.'; return 3;
   }
   company_c02_load_settings || { warn 'C02 E deployment settings are invalid.'; return 3; }
-  python3 "$repo_root/editions/company/app/vault.py" check-key \
-    "$HOME/.config/oaos-company/.env" || return 3
+  company_vault check-key "$HOME/.config/oaos-company/.env" || return 3
   [[ $PGHOST == 127.0.0.1 || $PGHOST == localhost ]] || {
     warn 'C05 read-back requires loopback PostgreSQL.'; return 3;
   }
@@ -42,8 +41,7 @@ company_c05_verify() {
   fi
   # O5: every key version an active credential uses is in the EnvironmentFile
   # (read back through the maintenance login, counts only).
-  if ! python3 "$repo_root/editions/company/app/vault.py" check-usage \
-      "$HOME/.config/oaos-company/.env" >/dev/null 2>&1; then
+  if ! company_vault check-usage "$HOME/.config/oaos-company/.env" >/dev/null 2>&1; then
     printf '%-28s FAIL\n' 'Key versions in use'
     printf 'Summary: PASS=0 FAIL=1 MANUAL=0 SKIP=0\n'
     return 1

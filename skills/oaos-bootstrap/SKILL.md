@@ -148,11 +148,11 @@ Run `bash bootstrap/verify/project-verify.sh` (or `--json`) after the gates as t
 
 #### Company edition (P2)
 
-Company extends Project with the governance layer (admin console, policy, audit, vault, permission-aware knowledge index), optional connectors and multi-LLM routing. Its installer belongs to P2; report the current status instead of claiming it is available.
+Company extends Project with the governance layer (admin console, policy, audit, vault, permission-aware knowledge index), optional connectors and multi-LLM routing. Its staged installer is `editions/company/install.sh`; follow `editions/company/README.md`. Before starting, tell the user the P2 status from the repository README. Do not describe the edition as complete until the full run on a real Ubuntu LTS server is recorded there.
 
 ### Phase 4 — Verify
 
-Run the edition verifier and the checklist in `references/verify-checklist.md`. Every check must actually run; report only what actually passed. Personal (`bash bootstrap/verify/personal-verify.sh`, also the installer's last stage) exits 0 when all checks PASS, 2 when no check FAILs but MANUAL checks are pending, and 1 on any FAIL; the installer then records `verify` as `verified`, `applied` or `failed`. After the user has observed a safe reboot, a chat reply and an ignored non-allowed account, rerun with `--confirm reboot,chat,allowlist` (add `mail` once the owner has checked a Himalaya setup they configured themselves). Project (`bash bootstrap/verify/project-verify.sh`) uses the same exit codes and records `verified`, `applied` or `failed` the same way; its MANUAL rows take `--confirm reboot,chat,allowlist,mm-chat,mm-deny,outline-page,mail-flow`.
+Run the edition verifier and the checklist in `references/verify-checklist.md`. Every check must actually run; report only what actually passed. Personal (`bash bootstrap/verify/personal-verify.sh`, also the installer's last stage) exits 0 when all checks PASS, 2 when no check FAILs but MANUAL checks are pending, 1 on any FAIL and 3 when it is BLOCKED (cannot run on this host or a prerequisite gate is closed) — the same codes for Personal, Project and Company; the installer then records `verify` as `verified`, `applied` or `failed`. After the user has observed a safe reboot, a chat reply and an ignored non-allowed account, rerun with `--confirm reboot,chat,allowlist` (add `mail` once the owner has checked a Himalaya setup they configured themselves). Project (`bash bootstrap/verify/project-verify.sh`) uses the same exit codes and records `verified`, `applied` or `failed` the same way; its MANUAL rows take `--confirm reboot,chat,allowlist,mm-chat,mm-deny,outline-page,mail-flow`.
 
 ### Phase 5 — Report & handoff
 
@@ -164,7 +164,7 @@ Report format (keep it tight):
 - MANUAL items still pending, and who will confirm each (the verifier lists them; rerun with `--confirm` after observing them)
 - Known gaps / next phase
 
-Report the installer stage state, then point the user to `oaos-ops` for day-2.
+Report the installer stage state, then on Linux point the user to `oaos-ops` for day-2. On macOS and Windows, tell the user that `oaos-ops` covers Linux only.
 
 ## Gate Policy (applies to every gate)
 

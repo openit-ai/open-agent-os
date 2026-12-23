@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BUSL-1.1
+# Company edition: see LICENSE-COMPANY at the repository root.
+name: oaos-governance
+version: "0.1.0"
+description: "OAOS Company runtime governance (ADR 0001): every tool call is authorized by the Company governance API over its unix socket; pending approvals block until a different administrator decides in the Company console; tool and session events are audited as summaries; llm_request models follow Company routing. Fails closed."
+author: "Open Agent OS"
+license: "BUSL-1.1"
+kind: standalone
+provides_hooks:
+  - pre_tool_call
+  - post_tool_call
+  - on_session_start
+  - on_session_end

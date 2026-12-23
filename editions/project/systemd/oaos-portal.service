@@ -5,7 +5,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -I %h/oaos/portal/bin/oaos-portal.py
+ExecStart=__PORTAL_EXEC__
 Environment=OAOS_PORTAL_HOME=%h/oaos/portal
 Environment=HERMES_HOME=__HERMES_HOME__
 Environment=OAOS_PORTAL_PORT=__PORTAL_PORT__

@@ -1,7 +1,7 @@
-# version v2.3.0
-00d434db9a45b377ba720666dd57a3fbd3b7455b5330f1b8ce0a4e4769d3b4b8  oaos-aarch64-apple-darwin
-dc806e6fcf1864040493562476842c305a6cfda620fe49ba7b11f638138967c8  oaos-aarch64-unknown-linux-musl
-acb669f42de109a16d519d83e2c6f61e22b729d8c8f0ab24f7bf5531599ebeb8  oaos-portal-aarch64-unknown-linux-musl
-482970b66b5628da43ab869a3acc3f1386a1aa2517401fdd1d17ac739d3ef0d0  oaos-portal-x86_64-unknown-linux-musl
-e79d0ffa97c74c83f2c6dd09b9b8c8fe60b258920b024212bdbbaf4c33f03e69  oaos-x86_64-pc-windows-msvc.exe
-6e2a0d38796c913d04890bdf9ea383855b923cf52c32e76cd80389ac8abaca38  oaos-x86_64-unknown-linux-musl
+# version v2.4.0
+1db6fc8023ece27c97f6e201808c0b2790fe20a7cd68d9308e482f9a565677e8  oaos-aarch64-apple-darwin
+2cf2b42e44515dc53441be1fc46179d28ee3ee6abc00bf313f4464dc4672582a  oaos-aarch64-unknown-linux-musl
+e15f5bc602010b8f771cd742f26e0ad9b4dc2ea73717f7b62e3b54e11cd64702  oaos-portal-aarch64-unknown-linux-musl
+ba43a739d308b06d1047b628c99feefa513673f05d64b252ed81d2b5002798d2  oaos-portal-x86_64-unknown-linux-musl
+09f00d172b3e91eb271c0a9d5bfee0050ab8ee828f95c48521c1d00f34284dd6  oaos-x86_64-pc-windows-msvc.exe
+ce1b6868e2c4574ca3831de085d024a92a37efce00d555b7bf322f5b5c8fd6b7  oaos-x86_64-unknown-linux-musl

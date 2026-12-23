@@ -38,7 +38,7 @@ company_c10_validate_api() {
 company_c10_apply() {
   local ready env_file config_dir
   local api_url api_token bot_id admin_roles secret_value slug setup_url
-  local unit_dir app_dir
+  local unit_dir app_dir exec_start
   # Migration 011 sits on top of 004-010; reaching it is only safe once the
   # console phase (C09, which requires C07 and its own dependencies) is verified.
   company_stage_ready c10 c02 c03 c09 || return $?
@@ -99,6 +99,9 @@ company_c10_apply() {
   install -d -m 700 "$app_dir" "$unit_dir" || return 1
   install -m 700 "$repo_root/editions/company/app/console_app.py" "$app_dir/console_app.py" || return 1
   install -m 700 "$repo_root/editions/company/app/project_api.py" "$app_dir/project_api.py" || return 1
+  # `oaos-company serve` when a verified binary supports it (R3-b), else the Python console
+  # installed above (kept as the fallback; the C10 read-back accepts either unit).
+  exec_start=$(company_service_exec_start "$env_file" "$app_dir" console_app.py) || return 1
   cat > "$unit_dir/oaos-company.service" <<EOF
 [Unit]
 Description=OAOS Company console, G10 setup and API
@@ -107,7 +110,7 @@ After=network.target
 [Service]
 Type=simple
 EnvironmentFile=$config_dir/.env
-ExecStart=/usr/bin/python3 $app_dir/console_app.py
+ExecStart=$exec_start
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=yes

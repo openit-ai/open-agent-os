@@ -171,9 +171,19 @@ platform_linux_secret_protect() {
   if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info "Would protect $1."; return 0; fi
   chmod 600 "$1"
 }
+# Secret-file check (C-46): `oaos platform file-check` is the one rule for Linux and macOS;
+# the Shell checks below are the fallback without a verified binary.
+platform_unix_file_check_bin() {
+  local bin
+  declare -F oaos_bin_for >/dev/null 2>&1 || return 4
+  bin=$(oaos_bin_for platform file-check) || return 4
+  "$bin" platform file-check "$1" 2>/dev/null
+}
 platform_linux_secret_check() {
   platform_linux platform_secret_check || return 3
-  local parent mode
+  local parent mode code=0
+  platform_unix_file_check_bin "$1" || code=$?
+  ((code == 4)) || return "$code"
   [[ -f $1 && -O $1 && $(platform_file_mode "$1") == 600 ]] || return 1
   parent=$(dirname "$1")
   [[ -d $parent && -x $parent ]] || return 1
@@ -184,12 +194,8 @@ platform_linux_secret_check() {
 platform_linux_sha256() { platform_linux platform_sha256 || return 3; sha256sum "$1" | awk '{print $1}'; }
 platform_linux_atomic_write() {
   platform_linux platform_atomic_write || return 3
-  if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info "Would atomically write $1."; return 0; fi
-  local tmp
-  tmp=$(mktemp "$1.tmp.XXXXXX") || return 1
-  if cat > "$tmp" && platform_secret_protect "$tmp" && mv -f -- "$tmp" "$1"; then return 0; fi
-  rm -f -- "$tmp"
-  return 1
+  # C-47: same contract as macOS/Windows — protection is read back and any failure is 3.
+  platform_portable_atomic_write "$1"
 }
 
 platform_linux_gateway_install() {
@@ -197,14 +203,38 @@ platform_linux_gateway_install() {
   if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info 'Would install Hermes gateway.'; return 0; fi
   hermes gateway install --start-on-login --start-now >/dev/null
 }
+# Hermes prints its own verdict line on every OS (Hermes 0.23):
+#   Linux   "✓ User gateway service is running" (older: "✓ Gateway is running") / "✗ User gateway service is stopped"
+#   macOS   "✓ Gateway is supervised by launchd (PID n)", "✓ Detached fallback process is running (PID n)"
+#   Windows "✓ Gateway process running (PID: n)" / "✗ No gateway process detected"
+# Only those anchored lines decide; systemctl journal lines (for example "Stopped ..." after a
+# restart) and Task Scheduler fields must not. Older Hermes without verdict lines falls back
+# to the word match.
+platform_gateway_status_text_running() {
+  local status=$1
+  if printf '%s\n' "$status" | grep -Ei '^✗ .*(gateway service is stopped|not loaded|not installed|no gateway process|no fallback process|not running)' >/dev/null; then
+    return 1
+  fi
+  # A client-started (unmanaged) gateway is not the service: it exits when idle (V1 Ubuntu,
+  # 2026-12-02: "(Running manually, not as a system service)", "⚠ Gateway process is running
+  # for this profile, but the service is not active" while the unit crash-looped with exit 75).
+  if printf '%s\n' "$status" | grep -Ei 'running manually|^⚠ .*but the service is not active' >/dev/null; then
+    return 1
+  fi
+  if printf '%s\n' "$status" | grep -Ei '^✓ .*(gateway (service )?is running|supervised by launchd \(PID [0-9]+\)|fallback process is running \(PID [0-9]+\)|gateway process running \(PID:? [0-9]+)' >/dev/null; then
+    return 0
+  fi
+  if printf '%s\n' "$status" | grep -E '^(✓|✗|⚠) ' >/dev/null; then return 1; fi
+  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null || return 1
+  ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped|not supervising' >/dev/null
+}
+
 platform_linux_gateway_status() {
   platform_linux platform_gateway_status || return 3
   [[ -f $HOME/.config/systemd/user/hermes-gateway.service ]] || return 1
   local status
   status=$(hermes gateway status 2>/dev/null) || return 1
-  # "not running" / "inactive" contain the positive words, so reject them explicitly.
-  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null || return 1
-  ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped' >/dev/null
+  platform_gateway_status_text_running "$status"
 }
 platform_linux_gateway_service_present() {
   platform_linux platform_gateway_service_present || return 3
@@ -234,12 +264,15 @@ platform_linux_chat_probe() {
   python3 - <<'PY'
 import subprocess
 try:
-    result = subprocess.run(['hermes', 'chat', '-q', 'Reply with exactly: OK'],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=30, check=False)
+    # -Q prints only the reply; without it the banner and provider errors can contain "OK".
+    result = subprocess.run(['hermes', 'chat', '-Q', '-q', 'Reply with exactly: OK'],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=60, check=False)
 except (OSError, subprocess.TimeoutExpired):
     raise SystemExit(1)
-raise SystemExit(0 if b'OK' in result.stdout else 1)
+lines = [line.strip().strip('.!').upper() for line in result.stdout.decode('utf-8', 'replace').splitlines()]
+# A refused request (unknown model, bad key) exits non-zero with an explanation, never a bare OK line.
+raise SystemExit(0 if result.returncode == 0 and 'OK' in lines else 1)
 PY
 }
 
@@ -362,9 +395,17 @@ platform_macos_secret_protect() {
   chmod 600 "$1" && platform_macos_secret_check "$1"
 }
 platform_macos_secret_check() {
+  local parent mode code=0
+  platform_unix_file_check_bin "$1" || code=$?
+  ((code == 4)) || return "$code"
   [[ -f $1 && $(platform_macos_file_mode "$1") == 600 ]] || return 1
   [[ $(stat -f '%u' "$1") == $(id -u) ]] || return 1
-  [[ -x $(dirname "$1") ]]
+  parent=$(dirname "$1")
+  [[ -d $parent && -x $parent ]] || return 1
+  # C-46: a directory others can write lets them replace the file (same rule as Linux).
+  mode=$(platform_macos_file_mode "$parent") || return 1
+  [[ $mode =~ ^[0-7]{3,4}$ ]] || return 1
+  (( (8#$mode & 0022) == 0 ))
 }
 platform_macos_sha256() { shasum -a 256 "$1" | awk '{print $1}'; }
 platform_macos_atomic_write() { platform_portable_atomic_write "$1"; }
@@ -375,8 +416,7 @@ platform_macos_gateway_install() {
 platform_macos_gateway_status() {
   local status
   status=$(hermes gateway status 2>/dev/null) || return 1
-  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null || return 1
-  ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped' >/dev/null
+  platform_gateway_status_text_running "$status"
 }
 platform_macos_gateway_service_present() { platform_macos_gateway_autostart registered; }
 platform_macos_gateway_autostart() {
@@ -441,7 +481,11 @@ platform_windows_install_hermes() {
   if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info 'Would run saved official PowerShell Hermes installer.'; return 0; fi
   native=$(platform_windows_convert_path to-native "$1") || return 3
   native_home=$(platform_windows_convert_path to-native "$(platform_hermes_home)") || return 3
-  HERMES_HOME=$native_home powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$native" -HermesHome "$native_home"
+  # -NonInteractive: the installer's last stage runs the interactive `hermes setup`, which needs a
+  # Windows console and fails under Git Bash/mintty or SSH (TERM=xterm-256color,
+  # NoConsoleScreenBufferError; V1 Windows 11, 2026-12-02). OAOS configures the model and
+  # Telegram in its own llm/telegram stages, so that prompt is not needed.
+  HERMES_HOME=$native_home powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$native" -HermesHome "$native_home" -NonInteractive
 }
 platform_windows_ps() { powershell.exe -NoProfile -NonInteractive -Command "$1"; }
 platform_windows_memory_kib() {
@@ -471,7 +515,8 @@ platform_windows_secret_protect() {
   native=$(platform_windows_convert_path to-native "$1") || return 3
   sid=$(platform_windows_ps '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value' | tr -d '\r') || return 3
   [[ $sid =~ ^S-1- ]] || return 3
-  icacls.exe "$native" /inheritance:r /grant:r "*$sid:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' >/dev/null || return 3
+  # MSYS2_ARG_CONV_EXCL: Git Bash would rewrite /options as paths (C:/Program Files/Git/...).
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "$native" /inheritance:r /grant:r "*$sid:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' >/dev/null || return 3
   platform_windows_secret_check "$1"
 }
 platform_windows_secret_check() {
@@ -518,23 +563,35 @@ platform_windows_sha256() {
 platform_windows_atomic_write() { platform_portable_atomic_write "$1"; }
 platform_windows_gateway_install() {
   if [[ ${OAOS_DRY_RUN:-0} == 1 ]]; then info 'Would install Hermes gateway.'; return 0; fi
-  HERMES_GATEWAY_INSTALL_START_ON_LOGIN=1 hermes gateway install --start-on-login --start-now >/dev/null
+  local identity
+  # Hermes builds the task's <UserId> from USERDOMAIN\USERNAME. Over OpenSSH USERDOMAIN is
+  # "WORKGROUP", so schtasks fails with "No mapping between account names and security IDs"
+  # (V1 Windows 11, 2026-12-02). Hand it the real account (MACHINE\user or DOMAIN\user);
+  # Hermes uses a USERNAME that already holds a backslash as-is.
+  identity=$(platform_windows_ps '[Security.Principal.WindowsIdentity]::GetCurrent().Name' 2>/dev/null | tr -d '\r' || true)
+  if [[ $identity == *\\* ]]; then
+    USERNAME=$identity HERMES_GATEWAY_INSTALL_START_ON_LOGIN=1 hermes gateway install --start-on-login --start-now >/dev/null
+  else
+    HERMES_GATEWAY_INSTALL_START_ON_LOGIN=1 hermes gateway install --start-on-login --start-now >/dev/null
+  fi
 }
 platform_windows_gateway_status() {
   local status
-  status=$(hermes gateway status 2>/dev/null) || return 1
-  printf '%s\n' "$status" | grep -Ei '(^|[[:space:]:])(running|active)([[:space:]]|$)' >/dev/null || return 1
-  ! printf '%s\n' "$status" | grep -Ei 'not running|inactive|stopped' >/dev/null
+  status=$(hermes gateway status 2>/dev/null | tr -d '\r') || return 1
+  platform_gateway_status_text_running "$status"
 }
 platform_windows_gateway_service_present() { platform_windows_gateway_autostart registered; }
+# Git Bash rewrites a leading-slash argument such as /Query into C:/Program Files/Git/Query, so every
+# schtasks/icacls call disables that conversion (V1 Windows 11, 2026-12-02: the ONLOGON task existed
+# but /Query always failed and the stage reported BLOCKED).
 platform_windows_gateway_autostart() {
   local action=${1:-check} status task
   [[ $action == registered || $action == check || $action == ensure ]] || return 1
-  status=$(hermes gateway status 2>/dev/null) || return 3
+  status=$(hermes gateway status 2>/dev/null | tr -d '\r') || return 3
   task=$(printf '%s\n' "$status" | sed -n 's/.*\(Hermes_Gateway[^[:space:]]*\).*/\1/p' | awk 'NR==1 {print}')
   task=${task:-Hermes_Gateway}
   task=${task%:}
-  if command -v schtasks.exe >/dev/null 2>&1 && schtasks.exe /Query /TN "$task" /XML 2>/dev/null | grep -Ei '<([[:alnum:]_]+:)?LogonTrigger([[:space:]>])' >/dev/null; then
+  if command -v schtasks.exe >/dev/null 2>&1 && MSYS2_ARG_CONV_EXCL='*' schtasks.exe /Query /TN "$task" /XML 2>/dev/null | grep -Ei '<([[:alnum:]_]+:)?LogonTrigger([[:space:]>])' >/dev/null; then
     :
   elif [[ -n ${APPDATA:-} ]]; then
     local startup
@@ -558,12 +615,15 @@ platform_portable_chat_probe() {
   "$python" - <<'PY'
 import subprocess
 try:
-    result = subprocess.run(['hermes', 'chat', '-q', 'Reply with exactly: OK'],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=30, check=False)
+    # -Q prints only the reply; without it the banner and provider errors can contain "OK".
+    result = subprocess.run(['hermes', 'chat', '-Q', '-q', 'Reply with exactly: OK'],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=60, check=False)
 except (OSError, subprocess.TimeoutExpired):
     raise SystemExit(1)
-raise SystemExit(0 if b'OK' in result.stdout else 1)
+lines = [line.strip().strip('.!').upper() for line in result.stdout.decode('utf-8', 'replace').splitlines()]
+# A refused request (unknown model, bad key) exits non-zero with an explanation, never a bare OK line.
+raise SystemExit(0 if result.returncode == 0 and 'OK' in lines else 1)
 PY
 }
 platform_portable_backup_prune() {
@@ -648,7 +708,8 @@ platform_linux_listeners() {
 }
 platform_macos_listeners() {
   command -v lsof >/dev/null 2>&1 || return 3
-  lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}'
+  # lsof exits 1 when nothing listens; that is an empty answer, not a tool failure.
+  { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null || true; } | awk 'NR > 1 {print $9}'
 }
 platform_windows_listeners() {
   command -v netstat >/dev/null 2>&1 || return 3
@@ -657,10 +718,14 @@ platform_windows_listeners() {
 }
 # 0 when every listed address is loopback (127.0.0.0/8, ::1, localhost).
 platform_listeners_loopback_only() {
-  local address
+  local address bin
+  if declare -F oaos_bin_for >/dev/null 2>&1 && bin=$(oaos_bin_for platform loopback-only); then
+    "$bin" platform loopback-only "$@"
+    return
+  fi
   for address in "$@"; do
     case $address in
-      127.*|'[::1]':*|::1:*|localhost:*) ;;
+      127.*|'[::1]':*|::1:*|localhost:*|'[::ffff:127.'*) ;;
       *) return 1 ;;
     esac
   done

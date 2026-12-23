@@ -6,6 +6,10 @@ temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 # Every mocked lane starts from an explicit environment, even inside Hermes.
 for name in ${!OAOS_@}; do unset "$name"; done
+# Never download release binaries here (mock curl reads stdin and would hang); oaos-bin-smoke covers downloads.
+export OAOS_BIN_OFFLINE=1
+# SMOKE_OAOS_BIN=<built oaos> runs the same smoke on the binary path (CI does both paths).
+if [[ -n ${SMOKE_OAOS_BIN:-} ]]; then OAOS_BIN=$SMOKE_OAOS_BIN; export OAOS_BIN; fi
 unset HERMES_HOME MSYSTEM LOCALAPPDATA APPDATA
 export OAOS_ALLOW_FORK=1
 # shellcheck source=bootstrap/lib/common.sh
@@ -125,6 +129,33 @@ printf 'PASS: test-only overrides and macOS/Windows dry-run without side effects
   platform_secret_check "$HOME/mac-secret" || fail 'macOS secret read-back'
   [[ $(platform_sha256 "$HOME/mac-secret") == $(test_sha256 "$HOME/mac-secret") ]] || fail 'macOS shasum'
   platform_gateway_autostart check || fail 'macOS launchd diagnostic'
+  # Hermes 0.23 launchd_status output (V1 on a MacBook, 2026-12-01): no word "running".
+  # shellcheck disable=SC2317,SC2329
+  hermes() { [[ $1 == gateway && $2 == status ]] && printf '%s\n' "$mock_gateway_status"; }
+  mock_gateway_status=$'Launchd plist: /x/ai.hermes.gateway.plist\n✓ Service definition matches the current Hermes install\n✓ Gateway is supervised by launchd (PID 55473)\n  Auto-start at login and auto-restart on crash are available.'
+  platform_gateway_status || fail 'macOS Hermes 0.23 supervised status'
+  mock_gateway_status=$'Launchd plist: /x\n✗ Gateway service is not loaded\n  Note: a detached gateway process is running (PID 9)'
+  if platform_gateway_status; then fail 'macOS unloaded job accepted'; fi
+  mock_gateway_status=$'Launchd plist: /x\n⚠ Gateway service is registered but launchd is not supervising it\n✗ No fallback process is running'
+  if platform_gateway_status; then fail 'macOS unsupervised job accepted'; fi
+  mock_gateway_status=$'Launchd plist: /x\n✓ Gateway service is registered with launchd\n{ "PID" = 0; }'
+  if platform_gateway_status; then fail 'macOS registered-without-PID accepted'; fi
+  # Windows (Hermes 0.23): a Task Scheduler "Status: Running" field must not outvote the verdict line.
+  mock_gateway_status=$'✓ Scheduled Task registered: Hermes_Gateway\r\n  Status: Running\r\n✗ No gateway process detected\r'
+  if platform_gateway_status_text_running "$(printf '%s' "$mock_gateway_status" | tr -d '\r')"; then fail 'Windows missing process accepted'; fi
+  platform_gateway_status_text_running $'✓ Scheduled Task registered: Hermes_Gateway\n  Status: Ready\n✓ Gateway process running (PID: 4242)' || fail 'Windows Hermes 0.23 running status'
+  # Linux: journal lines from an earlier restart ("Stopped ...") must not read as stopped.
+  platform_gateway_status_text_running $'● hermes-gateway.service\n     Active: active (running) since today\nDec 01 systemd[1]: Stopped hermes-gateway.service\n✓ User gateway service is running\n✓ Systemd linger is enabled (service survives logout)' || fail 'Linux journal Stopped line misread'
+  if platform_gateway_status_text_running $'     Active: inactive (dead)\n✗ User gateway service is stopped'; then fail 'Linux stopped accepted'; fi
+  # Linux V1 (2026-12-02): a crash-looping unit next to a client-started gateway is not running.
+  if platform_gateway_status_text_running $'     Active: active (running) since now; 2ms ago\n✓ User gateway service is running\n✓ Systemd linger is enabled (service survives logout)\n⚠ Gateway process is running for this profile, but the service is not active'; then fail 'Linux unmanaged gateway accepted as service'; fi
+  if platform_gateway_status_text_running $'✓ Gateway is running (PID: 9)\n  (Running manually, not as a system service)'; then fail 'manual gateway accepted as service'; fi
+  # lsof exits 1 when nothing listens; that must read as "no listener", not "tool missing".
+  # shellcheck disable=SC2317,SC2329
+  lsof() { return 1; }
+  listeners_code=0; listeners=$(platform_listeners 9119) || listeners_code=$?
+  [[ $listeners_code == 0 && -z $listeners ]] || fail 'macOS lsof empty answer'
+  unset -f lsof
   code=0
   platform_timezone_set Asia/Tokyo 2>"$temp_root/mac-block.err" || code=$?
   if [[ $code != 3 ]] || ! grep -Fq BLOCKED "$temp_root/mac-block.err"; then fail 'macOS timezone was not blocked'; fi
@@ -139,6 +170,7 @@ printf 'PASS: mocked macOS resources, shasum, secret owner/mode, paths, launchd,
 (
   unset HERMES_HOME OAOS_TEST_PLATFORM OAOS_TEST_MODE
   OAOS_PLATFORM=windows-gitbash
+  unset OAOS_BIN  # the host binary cannot use the mocked Windows paths
   export OAOS_PLATFORM
   MSYSTEM=MINGW64; export MSYSTEM
   LOCALAPPDATA='C:\Users\Test\AppData\Local'; APPDATA='C:\Users\Test\AppData\Roaming'
@@ -158,21 +190,23 @@ printf 'PASS: mocked macOS resources, shasum, secret owner/mode, paths, launchd,
       *TotalPhysicalMemory*) printf '16777216\r\n' ;;
       *Win32_PageFileUsage*) printf '4096\r\n' ;;
       *Get-TimeZone*) printf 'Korea Standard Time\r\n' ;;
+      *'GetCurrent().Name'*) printf 'MYPC\\tester\r\n' ;;
       *Get-Acl*) [[ ${mock_acl_fail:-0} == 0 ]] ;;
       *WindowsIdentity*User.Value*) printf 'S-1-5-21-1000\r\n' ;;
       *) return 1 ;;
     esac
   }
   # shellcheck disable=SC2317,SC2329
-  schtasks.exe() { [[ $* == *'/XML'* ]] && printf '<Task><Triggers><LogonTrigger></LogonTrigger></Triggers></Task>\n'; }
+  # The real Git Bash rewrites /Query unless MSYS2_ARG_CONV_EXCL is set; the mock refuses that case.
+  schtasks.exe() { [[ ${MSYS2_ARG_CONV_EXCL:-} == '*' && $* == *'/XML'* ]] && printf '<Task><Triggers><LogonTrigger></LogonTrigger></Triggers></Task>\n'; }
   # shellcheck disable=SC2317,SC2329
-  icacls.exe() { printf '%s\n' "$*" > "$temp_root/icacls.args"; }
+  icacls.exe() { [[ ${MSYS2_ARG_CONV_EXCL:-} == '*' ]] || return 1; printf '%s\n' "$*" > "$temp_root/icacls.args"; }
   # shellcheck disable=SC2317,SC2329
   sha256sum() { printf '%s  %s\n' "$(test_sha256 "$1")" "$1"; }
   # shellcheck disable=SC2317,SC2329
   hermes() {
     [[ $1 == gateway ]] || return 1
-    case $2 in status) printf 'Hermes_Gateway Status: running\n' ;; install) printf 'install\n' > "$temp_root/gateway-install" ;; esac
+    case $2 in status) printf 'Hermes_Gateway Status: running\n' ;; install) printf 'install USERNAME=%s\n' "${USERNAME:-}" > "$temp_root/gateway-install" ;; esac
   }
   [[ $(platform_hermes_home) == "$HOME/local/hermes" ]] || fail 'Windows LOCALAPPDATA conversion'
   [[ $(platform_path scripts) == "$HOME/local/hermes/scripts" && $(platform_path state) == "$HOME/.oaos-install/state.json" ]] || fail 'Windows platform paths'
@@ -195,6 +229,7 @@ printf 'PASS: mocked macOS resources, shasum, secret owner/mode, paths, launchd,
   )
   platform_install_hermes "$HOME/install.ps1" || fail 'Windows PowerShell installer invocation'
   grep -Fq -- '-ExecutionPolicy Bypass -File C:\mock\install.ps1' "$temp_root/ps-installer.args" || fail 'Windows installer path or invocation'
+  grep -Fq -- '-NonInteractive' "$temp_root/ps-installer.args" || fail 'Windows installer must skip the interactive hermes setup (no console under Git Bash)'
   platform_gateway_autostart check || fail 'Windows ONLOGON registration'
   OAOS_DRY_RUN=1; export OAOS_DRY_RUN
   platform_gateway_install >/dev/null
@@ -202,6 +237,7 @@ printf 'PASS: mocked macOS resources, shasum, secret owner/mode, paths, launchd,
   OAOS_DRY_RUN=0; export OAOS_DRY_RUN
   platform_gateway_install || fail 'Windows Hermes gateway install'
   [[ -e $temp_root/gateway-install ]] || fail 'Windows gateway install not called'
+  grep -Fxq 'install USERNAME=MYPC\tester' "$temp_root/gateway-install" || fail "Windows gateway install must get the real account (OpenSSH USERDOMAIN=WORKGROUP): $(cat "$temp_root/gateway-install")"
   printf 'secret\n' > "$HOME/win-secret"
   platform_secret_protect "$HOME/win-secret" || fail 'Windows ACL protection'
   grep -Fq '/inheritance:r' "$temp_root/icacls.args" || fail 'Windows icacls not invoked'

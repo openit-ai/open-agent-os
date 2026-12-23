@@ -96,7 +96,9 @@ bash bootstrap/verify/company-verify.sh --phase c02 --read-back
 bash bootstrap/verify/company-verify.sh --phase c02 --read-back
 ```
 
-첫 명령의 성공적인 설치 종료 코드 `0`은 `applied`만 뜻합니다. 검증기는 서비스·백업 타이머의 enabled/active, loopback·HTTPS health, TLS, 재실행 안정성 및 설치 당시와 다른 boot ID에서 재부팅 후 서비스 복귀를 확인한 경우에만 `verified`로 올립니다. 같은 부팅에서 확인하면 종료 코드 `3`과 `applied`를 유지합니다. 게이트 차단은 `3`, 검사 실패는 `1`입니다. 실제 E 설치와 재부팅 검증은 운영자가 수행합니다.
+> **검증기 종료 코드(2026-12-02, ADR 0003 §4 통일)**: `0` 통과 · `1` 실패 · `2` MANUAL(사람 확인 대기 — 안전 재부팅, 실제 관리자 로그인(G10), 외부 연동 실제 왕복, 인계 증거) · `3` BLOCKED(선행 Phase·도구·DB·역할 등 게이트 차단). 이전에는 MANUAL도 `3`이었습니다.
+
+첫 명령의 성공적인 설치 종료 코드 `0`은 `applied`만 뜻합니다. 검증기는 서비스·백업 타이머의 enabled/active, loopback·HTTPS health, TLS, 재실행 안정성 및 설치 당시와 다른 boot ID에서 재부팅 후 서비스 복귀를 확인한 경우에만 `verified`로 올립니다. 같은 부팅에서 확인하면 종료 코드 `2`(MANUAL — 사람의 안전 재부팅 대기)와 `applied`를 유지합니다. 게이트 차단은 `3`, 검사 실패는 `1`입니다. 실제 E 설치와 재부팅 검증은 운영자가 수행합니다.
 
 ## C03: 구성원·외부 계정 매핑
 
@@ -140,14 +142,15 @@ bash editions/company/install.sh --stage c05
 bash bootstrap/verify/company-verify.sh --phase c05 --read-back
 ```
 
-설치기는 전체 DB 덤프를 저장한 뒤 004 마이그레이션을 적용합니다. AES-256-GCM용 32바이트 키는 Company 전용 `.env`에 생성하며, 파일은 `0600`, 상위 디렉터리는 `0700`으로 유지합니다. 제한된 키 백업 디렉터리에 `.env` 사본을 보관합니다. 설치 재실행은 004 checksum과 기존 키를 확인하며 새 백업을 만들지 않습니다. 이미 적용된 DB에서 키가 없으면 새 키를 생성하지 않고 차단합니다. Python `cryptography` 모듈이 E에 있어야 합니다.
+설치기는 전체 DB 덤프를 저장한 뒤 004 마이그레이션을 적용합니다. AES-256-GCM용 32바이트 키는 Company 전용 `.env`에 생성하며, 파일은 `0600`, 상위 디렉터리는 `0700`으로 유지합니다. 제한된 키 백업 디렉터리에 `.env` 사본을 보관합니다. 설치 재실행은 004 checksum과 기존 키를 확인하며 새 백업을 만들지 않습니다. 이미 적용된 DB에서 키가 없으면 새 키를 생성하지 않고 차단합니다. AES-GCM은 검증된 `oaos-company` 바이너리(`oaos-company vault`, BUSL-1.1, [명세](../../docs/spec/company-vault.md))가 있으면 그것을, 없으면 `app/vault.py`와 Python `cryptography` 모듈을 씁니다. 두 구현은 명령·종료 코드·키 파일·봉투가 같아 서로 쓴 것을 읽습니다.
 
 개인 자격의 원문은 서비스 내부에서만 AES-256-GCM으로 암호화·복호화합니다. 추가 인증 데이터는 조직·owner·공급자·목적이며 각 암호화에 새 nonce를 사용합니다. SQL 함수는 암호문·nonce만 저장하고, 활성 owner와 활성 개인비서 문맥에서만 암호화된 봉투를 반환합니다. 비서 사용 판정은 자격 ID와 현재 세대를 함께 확인합니다. 회전은 암호문·nonce를 교체하고 세대를 올려 이전 세대 요청을 거부합니다. 철회는 암호문·nonce를 지우고 조회·사용·회전을 거부합니다. 비서 해제 때도 그 owner의 활성 자격을 함께 철회하며, 새 비서에 이전 자격이 재노출되지 않습니다. 저장·회전·철회 사건은 원문 없이 추가 전용 감사 행에 남습니다. 실제 외부 공급자의 토큰 무효화는 해당 연동 Phase에서 함께 수행해야 합니다.
 
 **Vault 키 버전과 회전(O5, 보정 024).** `.env`에는 `OAOS_COMPANY_VAULT_KEY_V<n>`이 하나 이상 있고 `OAOS_COMPANY_VAULT_KEY_CURRENT=<n>`(없으면 1)이 새 봉투에 쓸 버전입니다. 새 봉투는 추가 인증 데이터에 조직·owner·공급자·목적과 **키 버전**을 함께 묶고, 행의 `key_version`에 버전을 기록합니다. O5 이전에 버전 없이 봉인된 V1 봉투도 V1 키로 계속 열립니다. 회전은 운영자가 Company 계정에서 실행합니다.
 
 ```bash
-python3 editions/company/app/vault.py rotate ~/.config/oaos-company/.env "$OAOS_COMPANY_KEY_BACKUP_DIR"
+oaos-company vault rotate ~/.config/oaos-company/.env "$OAOS_COMPANY_KEY_BACKUP_DIR"
+# 바이너리가 없으면 같은 인자로: python3 editions/company/app/vault.py rotate ...
 systemctl --user restart oaos-company.service   # 새 현재 키로 봉인하도록 재시작
 ```
 
@@ -303,6 +306,7 @@ bash bootstrap/migrate/project-to-company.sh --source user@project-host --includ
 - `.env`와 자격 증명은 **복사하지 않습니다**. 이전 후 Company 게이트에서 다시 등록합니다.
 - 기존 대상은 `.backup-<timestamp>`로 보존한 뒤 교체하고, Project 원본은 건드리지 않습니다. 복구 지점은 실행 요약에 출력됩니다.
 - 공용 위키는 출처 ACL이 확인된 문서만 Company 게이트에서 색인하고, 개인 위키는 소유 확인 뒤 개인 namespace로 복사합니다. 테스트: `bash bootstrap/tests/project-to-company-migrate-smoke.sh`.
+- 검증된 `oaos-company` 바이너리가 있으면 스크립트는 같은 인자로 `oaos-company migrate project-to-company`에 넘깁니다(드라이런은 내려받지 않음, `OAOS_COMPANY_SHELL=1`이면 Shell). Rust 판은 모든 원본을 먼저 확인하고 모든 항목을 임시 경로로 받은 뒤에만 교체하므로, 원본이 하나라도 없거나 전송이 실패하면 아무것도 바꾸지 않습니다(Shell 판의 결함 D-P3, [명세](../../docs/spec/company-vault.md) §M).
 
 ## 파일 구성
 
@@ -320,7 +324,7 @@ editions/company/
 └── migrations/           # 001~024 + db-roles.sql·db-definers.sql·db-jobs.sql (라이선스·이름 변경: migrations/README.md)
 ```
 
-`bootstrap/verify/company-verify.sh`와 `bootstrap/migrate/project-to-company.sh`가 공개 진입점입니다. Company 실행 로그는 공용 설치 로그가 아니라 `~/.oaos/logs/company-<날짜>.log`에 남습니다(`OAOS_LOG_NAME`). Project 설치 상태를 읽는 곳은 `stages/c01.sh`의 `company_c01_project_ready` 하나입니다. C09 콘솔(`app/console.py`, 010 함수)은 C10이 `app/console_app.py`(011/020 함수)로 유닛을 교체하는 임시 콘솔이며, 두 앱은 HTTP 경로와 DB 계약이 달라 합치지 않았습니다.
+`bootstrap/verify/company-verify.sh`와 `bootstrap/migrate/project-to-company.sh`가 공개 진입점입니다. 검증된 `oaos-company` 바이너리의 `help`에 명령이 있으면 `install.sh`·`company-verify.sh`·`lib/migrate.sh`는 같은 인자로 `oaos-company install|verify|migrate schema`에 넘깁니다(같은 문구·상태 파일·증거 JSON·종료 코드·외부 호출, `--dry-run`·`--status`·`--help`는 내려받지 않음, `OAOS_COMPANY_SHELL=1`이면 Shell, [단계 명세](../../docs/spec/company-stages.md) §9). Company 실행 로그는 공용 설치 로그가 아니라 `~/.oaos/logs/company-<날짜>.log`에 남습니다(`OAOS_LOG_NAME`). Project 설치 상태를 읽는 곳은 `stages/c01.sh`의 `company_c01_project_ready` 하나입니다. C09 콘솔(`app/console.py`, 010 함수)은 C10이 `app/console_app.py`(011/020 함수)로 유닛을 교체하는 임시 콘솔이며, 두 앱은 HTTP 경로와 DB 계약이 달라 합치지 않았습니다. 검증된 `oaos-company` 바이너리가 있으면 C09·C10 유닛은 같은 경로·화면·SQL의 Rust 구현 `oaos-company serve [--stage c09]`를 실행하고, 없으면 Python 앱을 실행합니다(Python 파일은 대체 경로로 항상 설치, 명세 `docs/spec/company-service.md`).
 
 ### 마이그레이션 ↔ Phase
 
@@ -351,7 +355,7 @@ editions/company/
 | 023 | 보정, 기준 12 | C17 | `maintenance_purge`를 `oaos_company_maintenance` 소유 SECURITY DEFINER로, 실행은 `oaos_company_maint`만(O7) |
 | 024 | 보정, 기준 4 | C05+ | Vault 키 버전 회전 함수(`vault_*`, 유지보수 역할 소유)·재암호화 트리거(O5) |
 
-Phase별 `--through`: C01 1, C03 2, C04 3, C05 4, C06 6, C07 8, C08 9, C09 10, C10 11, C11~C14 7, C16 8, C17 12. 버전이 연속이므로 `--through N`은 N 이하의 미적용 기준 버전도 함께 적용하고, 보정은 기준 버전이 N 이하일 때 소유 역할 경로(C02 이후)에서 적용됩니다.
+Phase별 `--through`: C01 1, C03 2, C04 3, C05 4, C06 6, C07 8, C08 9, C09 10, C10 11, C11~C14 7, C16 8, C17 12, C18 11(보정 025·026). 버전이 연속이므로 `--through N`은 N 이하의 미적용 기준 버전도 함께 적용하고, 보정은 기준 버전이 N 이하일 때 소유 역할 경로(C02 이후)에서 적용됩니다.
 
 ### 역할과 쓰기 경계
 
@@ -378,7 +382,7 @@ oaos_company_maint         O       X        maintenance_purge·vault_key_usage·
 
 ## 상태
 
-Company 통합은 **P2 로드맵**입니다 — 필요한 자산 선별 흡수 + 선택 연동 + 멀티 LLM 라우팅 + 최종 검증·운영 인계가 순차 반영됩니다. 현재는 Personal → Project 순서로 구축하며, Company는 같은 코어 위에 거버넌스를 얹는 구조입니다. C01~C17 설치기·마이그레이션·read-back이 공개 트리에 있고, 각 Phase는 E 실설치와 read-back 증거가 있어야 `verified`가 됩니다. 정책·JIT 승인·Secret Vault·ACL 검색·LLM 라우팅은 **DB 수준 강제**(함수·트리거·RLS)로 구현되어 있으며, 이를 실제 비서 요청 경로에 연결하는 런타임 서비스 API·콘솔 승인 화면·OAuth 콜백·Slack 이벤트 수신은 아직 연결 전입니다. 선택 연동은 실제 외부 왕복 증거 없이 `verified`가 되지 않습니다.
+Company 통합은 **P2 로드맵**입니다 — 필요한 자산 선별 흡수 + 선택 연동 + 멀티 LLM 라우팅 + 최종 검증·운영 인계가 순차 반영됩니다. 현재는 Personal → Project 순서로 구축하며, Company는 같은 코어 위에 거버넌스를 얹는 구조입니다. C01~C17 설치기·마이그레이션·read-back이 공개 트리에 있고, 각 Phase는 E 실설치와 read-back 증거가 있어야 `verified`가 됩니다. 정책·JIT 승인·Secret Vault·ACL 검색·LLM 라우팅은 **DB 수준 강제**(함수·트리거·RLS)로 구현되어 있습니다. 이를 비서 요청 경로에 연결하는 거버넌스 API(`oaos-company serve`의 0600 유닉스 소켓, 프로필별 서비스 토큰)·콘솔 `승인 요청` 화면·Hermes 플러그인 [`oaos-governance`](plugins/oaos-governance/README.md)(모든 도구 호출 판정, 실패 시 차단)는 ADR 0001 R1·R2로 들어왔고(C18 단계 `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`, 마이그레이션 025·026, [단계 명세](../../docs/spec/company-stages.md)), 구성원 프로필 자동화·LLM 게이트웨이·OAuth 콜백·Slack 이벤트 수신은 아직 연결 전입니다. 선택 연동은 실제 외부 왕복 증거 없이 `verified`가 되지 않습니다.
 
 ## 라이선스
 

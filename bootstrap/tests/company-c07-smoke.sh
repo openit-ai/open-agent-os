@@ -4,6 +4,9 @@
 # Run with: pg_virtualenv bash -e -o pipefail bootstrap/tests/company-c07-smoke.sh
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path: install.sh,
+# company-verify.sh and migrate.sh delegate to `oaos-company` (docs/spec/company-stages.md §9).
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN; fi
 [[ -n ${PGPORT:-} ]] || { printf 'Temporary PostgreSQL (pg_virtualenv) is required.\n' >&2; exit 3; }
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT

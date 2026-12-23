@@ -3,6 +3,9 @@
 # Company edition: see LICENSE-COMPANY at the repository root.
 set -Eeuo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# SMOKE_OAOS_COMPANY_BIN=<built oaos-company> runs the same smoke on the binary path: install.sh,
+# company-verify.sh and migrate.sh delegate to `oaos-company` (docs/spec/company-stages.md §9).
+if [[ -n ${SMOKE_OAOS_COMPANY_BIN:-} ]]; then OAOS_COMPANY_BIN=$SMOKE_OAOS_COMPANY_BIN; export OAOS_COMPANY_BIN; fi
 temp_root=$(mktemp -d)
 trap 'rm -rf -- "$temp_root"' EXIT
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
@@ -11,10 +14,10 @@ verify="$repo_root/bootstrap/verify/company-verify.sh"
 runner="$repo_root/editions/company/lib/migrate.sh"
 mkdir -p "$temp_root/home/.oaos-install" "$temp_root/bin"
 
-HOME="$temp_root/home" bash "$install" --help | grep -F 'c01 through c17' >/dev/null || fail 'install help'
+HOME="$temp_root/home" bash "$install" --help | grep -F 'c01 through c18' >/dev/null || fail 'install help'
 env -u HOME bash "$install" --help > /dev/null || fail 'install help without HOME'
 HOME="$temp_root/home" bash "$install" --status > "$temp_root/status"
-[[ $(grep -Ec '^c[0-9][0-9] +pending ' "$temp_root/status") == 17 ]] || fail 'empty status'
+[[ $(grep -Ec '^c[0-9][0-9] +pending ' "$temp_root/status") == 18 ]] || fail 'empty status'
 [[ ! -e $temp_root/home/.oaos-install/company-state.json ]] || fail 'status changed state'
 HOME="$temp_root/home" bash "$verify" --help | grep -F -- '--read-back' >/dev/null || fail 'verify help'
 env -u HOME bash "$verify" --help > /dev/null || fail 'verify help without HOME'
@@ -127,7 +130,7 @@ with open(sys.argv[1], encoding='utf-8') as f:
     state = json.load(f)
 assert state['edition'] == 'company'
 assert state['stages']['c01']['status'] == 'applied'
-assert len(state['stages']) == 17
+assert len(state['stages']) == 18
 PY
 HOME="$temp_root/home" PATH="$temp_root/bin:$PATH" PGDATABASE=company_test bash "$install" --stage c01 > "$temp_root/second"
 [[ $(wc -l < "$OAOS_FAKE_DB_LOG") == 1 ]] || fail 'migration was applied twice'
@@ -246,7 +249,7 @@ Debug token=$seed_token password: $seed_pass
 Summary: PASS=2 FAIL=0 MANUAL=1 SKIP=0
 OUT
 ev_path=$(HOME="$ev_home" OAOS_COMPANY_ROLLBACK_DIR="$temp_root/ev-rollback" \
-  python3 "$repo_root/editions/company/lib/evidence.py" c03 3 2026-01-01T00:00:00Z 2026-01-01T00:00:05Z "$temp_root/ev-out") || fail 'evidence writer'
+  python3 "$repo_root/editions/company/lib/evidence.py" c03 2 2026-01-01T00:00:00Z 2026-01-01T00:00:05Z "$temp_root/ev-out") || fail 'evidence writer'
 [[ $ev_path == "$ev_home/.oaos-install/evidence/company-c03-"*.json ]] || fail 'evidence path'
 [[ $(stat -c %a "$ev_path") == 600 && $(stat -c %a "$ev_home/.oaos-install/evidence") == 700 ]] || fail 'evidence modes'
 for value in "$seed_key" "$seed_token" "$seed_pass"; do
@@ -256,7 +259,7 @@ python3 - "$ev_path" <<'PY' || fail 'evidence content'
 import hashlib, json, sys
 doc = json.load(open(sys.argv[1], encoding='utf-8'))
 assert doc['phase'] == 'c03' and doc['environment'] == 'E-evidence-test'
-assert doc['verify']['exit_code'] == 3 and doc['final_state'] == 'applied'
+assert doc["verify"]["exit_code"] == 2 and doc["final_state"] == "applied"
 assert doc['started_at'] == '2026-01-01T00:00:00Z' and doc['finished_at'] == '2026-01-01T00:00:05Z'
 assert [c['status'] for c in doc['checks']] == ['PASS', 'PASS', 'MANUAL'], doc['checks']
 assert doc['checks'][1]['name'] == 'Owner isolation'
