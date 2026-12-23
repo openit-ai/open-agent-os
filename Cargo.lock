@@ -826,6 +826,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oaos-kakao"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "form_urlencoded",
+ "getrandom 0.4.3",
+ "libc",
+ "oaos-env",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "ureq",
+]
+
+[[package]]
 name = "oaos-portal"
 version = "0.1.0"
 dependencies = [
