@@ -411,18 +411,22 @@ fn notify(app: &App, mut d: Map<String, Value>) -> Handled {
         is_self: is("self"),
         is_group: is("group"),
     };
-    let stored = store::insert_message(&app.db(), &message)?;
-    if !stored.duplicate {
-        app.notify_waiters();
-    }
-    let mut media = false;
+    // One lock from the row to its image path, and the wake-up after both: a reader that saw the
+    // row first would answer a photo message without the photo.
+    let db = app.db();
+    let stored = store::insert_message(&db, &message)?;
+    let mut media = Ok(false);
     if !stored.duplicate
         && let Some(Value::String(encoded)) = image
         && let Some(path) = save_media(app, &event, encoded)
     {
-        store::set_media_path(&app.db(), stored.id, &path)?;
-        media = true;
+        media = store::set_media_path(&db, stored.id, &path).map(|()| true);
     }
+    drop(db);
+    if !stored.duplicate {
+        app.notify_waiters();
+    }
+    let media = media?;
     Ok((
         200,
         json!({"id": stored.id, "event_id": event, "duplicate": stored.duplicate, "media": media}),

@@ -238,6 +238,25 @@ class Notify(Base):
         self.assertEqual([r["media_path"] for r in self.messages()], [None, None])
 
     @rust_only
+    def test_r19_waiting_reader_never_sees_a_photo_message_without_its_path(self):
+        image = base64.b64encode(b"\xff\xd8\xff" + b"0" * 890_000).decode()
+        since = 0
+        for turn in range(10):
+            box = {}
+
+            def poll():
+                box["rows"] = self.req("/api/kakao/messages?since=%d&wait=15" % since)[1]["messages"]
+
+            thread = threading.Thread(target=poll)
+            thread.start()
+            time.sleep(0.1)
+            self.notify(body="사진 %d" % turn, time=turn + 1, image_b64=image)
+            thread.join(timeout=20)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(box["rows"][0]["media_path"], "turn %d" % turn)
+            since = box["rows"][-1]["id"]
+
+    @rust_only
     def test_d2_non_image_payload_is_not_stored(self):
         _, result = self.notify(event_id="e1", image_b64=base64.b64encode(b"#!/bin/sh\necho hi\n" * 8).decode())
         self.assertFalse(result["media"])

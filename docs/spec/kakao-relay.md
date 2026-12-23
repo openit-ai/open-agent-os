@@ -47,7 +47,7 @@ Python 구현은 환경변수 설정이 키뿐이었다(경로·포트 고정). 
 | R-16 | `(device, event_id)`가 같으면 새로 넣지 않고 기존 id와 `duplicate:true`를 돌려준다 |
 | R-17 | `self`가 아니고 방 ID가 있으면, 같은 `device·chat_id·sender·time·body`의 기존 상대 메시지를 같은 것으로 본다(`duplicate:true`) — 단톡 알림은 방 이름이 바뀌어 다시 들어온다 |
 | R-18 | `self:true`이면, 같은 `device`·본문의 자기 발화가 같은 방(방 ID, 없으면 방 이름)에 ±180초 안에 있으면 같은 것으로 본다 |
-| R-19 | 새 메시지이고 `image_b64`가 있으면 풀어서 `<media>/<sha256(event_id) 앞 32자>.jpg`(0600, 폴더 0700)로 저장하고 `media_path`에 적는다. 풀리지 않거나 900,000바이트 초과면 저장하지 않는다(메시지는 저장) |
+| R-19 | 새 메시지이고 `image_b64`가 있으면 풀어서 `<media>/<sha256(event_id) 앞 32자>.jpg`(0600, 폴더 0700)로 저장하고 `media_path`에 적는다. 풀리지 않거나 900,000바이트 초과면 저장하지 않는다(메시지는 저장). 새 메시지는 `media_path`까지 적은 뒤에 조회·대기 응답에 나온다 |
 | R-20 | 응답 `200 {"id","event_id","duplicate","media"}` |
 
 ### GET /messages — 기록 읽기
