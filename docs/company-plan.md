@@ -92,6 +92,8 @@ Phase별 대상 테스트와 하위 시스템 회귀를 먼저 돌리고, P2 통
 
 **C20 게이트 영향(ADR 0001 R4):** 새 개입 게이트는 없다. G13 키는 그대로 Company `.env`에만 있고(공급자 base URL만 더한다) 프로필에는 공급자 키가 없다. 운영 판정에 더해지는 것 — 구성원 비서의 모든 모델 호출은 게이트웨이를 지나며, 경로가 판정한 모델이 아니면, 사용량 과금 모델이 다른 관리자 승인·상한 안에 있지 않으면 공급자를 부르지 않는다.
 
+**R5 게이트 영향(ADR 0001 R5, 새 Phase 없음):** G11의 `redirect URI`(`<origin>/company/oauth/callback`)와 G12 Slack 이벤트 URL(`<origin>/company/slack/events`)이 이제 실제 수신 경로다. 구성원은 콘솔에서 `/company/oauth/start?provider=…`로 본인 동의만 하고, 개인 토큰은 구성원 결속 Vault 행에만 남는다. C11·C13·C14 read-back의 왕복 행은 이 경로가 쓰는 `integration/external_roundtrip`으로 verified가 된다(실서비스는 V3). 마이그레이션 028은 C10 이후 모든 단계가 적용한다. Hermes로 Slack 이벤트를 넘기려면 `OAOS_COMPANY_SLACK_FORWARD_URL`·`_SECRET`과 Hermes 웹훅 경로(구성원 프로필별)를 운영자가 맞춘다.
+
 G11의 `redirect URI`는 설치기가 콘솔에 복사할 **정확한 실제 값**으로 생성한다. G12의 Slack 이벤트 URL도 같은 방식으로 제공한다. G10 링크 표기는 문서상 형식 예시이며 실제 주소는 설치 후에만 알 수 있다. G13의 키가 사용량 과금만 가능하면 비용 원칙에 따라 옵션을 보류하고 “확인 필요”를 남긴다. 각 구성원의 개인 OAuth 동의·철회는 G11 아래의 본인 등록 흐름이며 관리자에게 개인 토큰을 붙여넣게 하지 않는다.
 
 ## 6. 라이선스·공개 경계

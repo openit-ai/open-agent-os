@@ -39,3 +39,11 @@ them to `oaos_company_definer` like the `console_*` functions
 functions (handed to `oaos_company_definer` by `db-definers.sql`) and the
 trigger that revokes a member's profiles and member-bound governance tokens
 when the member leaves `active` (docs/spec/company-service.md §12).
+
+## OAuth states and Slack events (028)
+
+`028_oauth_slack_runtime.sql` amends version 11: `company.oauth_states`
+(member consent state hashes, session-bound, 10 minutes, single use),
+`company.slack_events` (dedup per event_id) and `runtime_oauth_*` /
+`runtime_slack_*` SECURITY DEFINER functions; `db-definers.sql` hands every
+`runtime_*` function to `oaos_company_definer` (docs/spec/company-service.md §14).

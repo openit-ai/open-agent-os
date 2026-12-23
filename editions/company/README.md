@@ -245,7 +245,7 @@ read-back은 E PostgreSQL에서 두 조직·세 구성원의 임시 모델·라�
 
 ## C11~C15: 선택형 연동 어댑터 (G11·G12)
 
-C11~C14는 C01~C05에 더해 계획서의 선행 Phase가 `verified`인 E에서 실행합니다: C11(Slack) C06·C07, C12(Notion) C06~C08, C13·C14 C06. C15는 C10이 `verified`이고 C11~C14가 각각 `verified` 또는 `SKIP`이어야 합니다. C02의 Ubuntu·systemd user manager·백업·loopback PostgreSQL·비우회 앱 역할 게이트를 다시 확인하고, 전체 DB 덤프를 원복 디렉터리에 보존한 뒤 007 마이그레이션을 적용합니다. **조직이 이미 사용 중인 서비스만** 켜며, 선택하지 않은 서비스는 `SKIP(reason=not_selected)`으로 기록하고 자격·웹훅·서비스 호출이 없어야 합니다. 추가 구독은 요구하지 않습니다. read-back의 SQL은 픽스처로 DB 계약만 증명합니다. 선택한 공급자는 런타임 어댑터가 실제 왕복 뒤 남기는 감사 행(`integration`/`external_roundtrip`)이 없으면 `MANUAL`(종료 3, `applied` 유지)이고, 선택하지 않은 공급자는 `.env`에 키가 없음을 확인한 뒤 `SKIP(not_selected)`으로 기록합니다. C15는 SKIP 공급자의 키를 `.env`에서 제거하고 부재를 다시 확인합니다. 실제 OAuth 콜백·Slack 이벤트 수신과 왕복 기록은 런타임 연동 작업으로 남아 있습니다.
+C11~C14는 C01~C05에 더해 계획서의 선행 Phase가 `verified`인 E에서 실행합니다: C11(Slack) C06·C07, C12(Notion) C06~C08, C13·C14 C06. C15는 C10이 `verified`이고 C11~C14가 각각 `verified` 또는 `SKIP`이어야 합니다. C02의 Ubuntu·systemd user manager·백업·loopback PostgreSQL·비우회 앱 역할 게이트를 다시 확인하고, 전체 DB 덤프를 원복 디렉터리에 보존한 뒤 007 마이그레이션을 적용합니다. **조직이 이미 사용 중인 서비스만** 켜며, 선택하지 않은 서비스는 `SKIP(reason=not_selected)`으로 기록하고 자격·웹훅·서비스 호출이 없어야 합니다. 추가 구독은 요구하지 않습니다. read-back의 SQL은 픽스처로 DB 계약만 증명합니다. 선택한 공급자는 런타임 어댑터가 실제 왕복 뒤 남기는 감사 행(`integration`/`external_roundtrip`)이 없으면 `MANUAL`(종료 3, `applied` 유지)이고, 선택하지 않은 공급자는 `.env`에 키가 없음을 확인한 뒤 `SKIP(not_selected)`으로 기록합니다. C15는 SKIP 공급자의 키를 `.env`에서 제거하고 부재를 다시 확인합니다. 실제 OAuth 콜백·Slack 이벤트 수신과 왕복 기록은 콘솔 서비스(ADR 0001 R5, [서비스 명세 §14](../../docs/spec/company-service.md))가 합니다.
 
 ```bash
 bash editions/company/install.sh --stage c11   # Slack (G12)
@@ -355,7 +355,7 @@ editions/company/
 | 023 | 보정, 기준 12 | C17 | `maintenance_purge`를 `oaos_company_maintenance` 소유 SECURITY DEFINER로, 실행은 `oaos_company_maint`만(O7) |
 | 024 | 보정, 기준 4 | C05+ | Vault 키 버전 회전 함수(`vault_*`, 유지보수 역할 소유)·재암호화 트리거(O5) |
 
-Phase별 `--through`: C01 1, C03 2, C04 3, C05 4, C06 6, C07 8, C08 9, C09 10, C10 11, C11~C14 7, C16 8, C17 12, C18 11(보정 025·026), C19 11(보정 027), C20 11. 버전이 연속이므로 `--through N`은 N 이하의 미적용 기준 버전도 함께 적용하고, 보정은 기준 버전이 N 이하일 때 소유 역할 경로(C02 이후)에서 적용됩니다.
+Phase별 `--through`: C01 1, C03 2, C04 3, C05 4, C06 6, C07 8, C08 9, C09 10, C10 11, C11~C14 7, C16 8, C17 12, C18 11(보정 025·026), C19 11(보정 027), C20 11. 보정 028(OAuth 상태·Slack 이벤트)은 C10 이후 모든 단계가 적용합니다. 버전이 연속이므로 `--through N`은 N 이하의 미적용 기준 버전도 함께 적용하고, 보정은 기준 버전이 N 이하일 때 소유 역할 경로(C02 이후)에서 적용됩니다.
 
 ### 역할과 쓰기 경계
 
@@ -382,7 +382,7 @@ oaos_company_maint         O       X        maintenance_purge·vault_key_usage·
 
 ## 상태
 
-Company 통합은 **P2 로드맵**입니다 — 필요한 자산 선별 흡수 + 선택 연동 + 멀티 LLM 라우팅 + 최종 검증·운영 인계가 순차 반영됩니다. 현재는 Personal → Project 순서로 구축하며, Company는 같은 코어 위에 거버넌스를 얹는 구조입니다. C01~C17 설치기·마이그레이션·read-back이 공개 트리에 있고, 각 Phase는 E 실설치와 read-back 증거가 있어야 `verified`가 됩니다. 정책·JIT 승인·Secret Vault·ACL 검색·LLM 라우팅은 **DB 수준 강제**(함수·트리거·RLS)로 구현되어 있습니다. 이를 비서 요청 경로에 연결하는 거버넌스 API(`oaos-company serve`의 0600 유닉스 소켓, 프로필별 서비스 토큰)·콘솔 `승인 요청` 화면·Hermes 플러그인 [`oaos-governance`](plugins/oaos-governance/README.md)(모든 도구 호출 판정, 실패 시 차단)는 ADR 0001 R1·R2로 들어왔고(C18 단계 `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`, 마이그레이션 025·026, [단계 명세](../../docs/spec/company-stages.md)), 구성원 프로필 자동화(C19, `oaos-company profile`, 마이그레이션 027 — 구성원마다 Hermes 프로필·구성원 결속 토큰·`gateway.profile_routes`, 본인 Vault 행의 짧은 수명 접근 토큰만 동기화)는 ADR 0001 R3로, LLM 게이트웨이(C20, `oaos-company llm-gateway` — 프로필의 공급자가 루프백 게이트웨이이고 라우팅·과금 승인을 다시 판정)는 R4로 들어왔고, OAuth 콜백·Slack 이벤트 수신은 아직 연결 전입니다. 선택 연동은 실제 외부 왕복 증거 없이 `verified`가 되지 않습니다.
+Company 통합은 **P2 로드맵**입니다 — 필요한 자산 선별 흡수 + 선택 연동 + 멀티 LLM 라우팅 + 최종 검증·운영 인계가 순차 반영됩니다. 현재는 Personal → Project 순서로 구축하며, Company는 같은 코어 위에 거버넌스를 얹는 구조입니다. C01~C17 설치기·마이그레이션·read-back이 공개 트리에 있고, 각 Phase는 E 실설치와 read-back 증거가 있어야 `verified`가 됩니다. 정책·JIT 승인·Secret Vault·ACL 검색·LLM 라우팅은 **DB 수준 강제**(함수·트리거·RLS)로 구현되어 있습니다. 이를 비서 요청 경로에 연결하는 거버넌스 API(`oaos-company serve`의 0600 유닉스 소켓, 프로필별 서비스 토큰)·콘솔 `승인 요청` 화면·Hermes 플러그인 [`oaos-governance`](plugins/oaos-governance/README.md)(모든 도구 호출 판정, 실패 시 차단)는 ADR 0001 R1·R2로 들어왔고(C18 단계 `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`, 마이그레이션 025·026, [단계 명세](../../docs/spec/company-stages.md)), 구성원 프로필 자동화(C19, `oaos-company profile`, 마이그레이션 027 — 구성원마다 Hermes 프로필·구성원 결속 토큰·`gateway.profile_routes`, 본인 Vault 행의 짧은 수명 접근 토큰만 동기화)는 ADR 0001 R3로, LLM 게이트웨이(C20, `oaos-company llm-gateway` — 프로필의 공급자가 루프백 게이트웨이이고 라우팅·과금 승인을 다시 판정)는 R4로, OAuth 콜백(`/company/oauth/start|callback` — 구성원 본인 동의, 구성원 결속 Vault 행)·Slack 이벤트 수신(`/company/slack/events` — 서명 확인, 구성원 프로필로 전달)은 R5로 들어왔습니다. 이 두 경로가 C11·C13·C14의 실제 왕복 감사 행을 씁니다(실서비스 확인은 각 조직 환경에서). 선택 연동은 실제 외부 왕복 증거 없이 `verified`가 되지 않습니다.
 
 ## 라이선스
 
