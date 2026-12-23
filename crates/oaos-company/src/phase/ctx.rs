@@ -43,9 +43,9 @@ pub fn code_of<T>(result: &Res<T>) -> i32 {
 
 /// Company edition and its stage list (`OAOS_STATE_EDITION`, `OAOS_STAGES`).
 pub const EDITION: &str = "company";
-pub const STAGES: [&str; 19] = [
+pub const STAGES: [&str; 20] = [
     "c01", "c02", "c03", "c04", "c05", "c06", "c07", "c08", "c09", "c10", "c11", "c12", "c13",
-    "c14", "c15", "c16", "c17", "c18", "c19",
+    "c14", "c15", "c16", "c17", "c18", "c19", "c20",
 ];
 
 pub struct Ctx {

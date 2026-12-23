@@ -12,7 +12,11 @@ itself. Each tool call goes to the Company governance API (``oaos-company serve`
   ``{"action": "block"}`` — never Hermes' own ``approve`` gate, whose approver may be the
   requester (ADR 0001 §3.4).
 * ``post_tool_call`` and the session hooks -> ``POST /company/api/v1/audit`` (summaries only).
-* ``llm_request`` middleware -> ``POST /company/api/v1/route``; only ``model`` is replaced.
+* ``llm_request`` middleware -> ``POST /company/api/v1/route``; ``model`` is replaced and the
+  envelope headers of the Company LLM gateway (``X-OAOS-Profile``, ``X-OAOS-Actor``,
+  ``X-OAOS-Task-Class``, ``X-OAOS-Request-Id``, optional ``X-OAOS-Sensitivity``) are added to
+  ``extra_headers``. The gateway (ADR 0001 R4, the profile's provider) decides again and
+  refuses any request without them, so a failed middleware cannot reach a provider.
 
 Fail closed: a timeout, connection error, bad token or unexpected answer blocks the tool
 call. The single exception is a 60-second cache of plain policy allows (the read-only tools
@@ -30,7 +34,8 @@ gateway that ``gateway.profile_routes`` needs, one process serves every member p
 ``~/.config/oaos-company/governance.sock``); ``OAOS_GOVERNANCE_PROFILE`` (default: the Hermes
 profile name); ``OAOS_GOVERNANCE_ACTOR`` (only when no gateway actor exists, e.g. the owner's
 CLI); ``OAOS_GOVERNANCE_TIMEOUT`` seconds (default 5, at most 25, below Hermes' 30-second hook
-limit); ``OAOS_GOVERNANCE_TASK_CLASS`` (routing task, default ``default``).
+limit); ``OAOS_GOVERNANCE_TASK_CLASS`` (routing task, default ``default``);
+``OAOS_GOVERNANCE_SENSITIVITY`` (``sensitive`` keeps work off premium models).
 """
 
 import hashlib
@@ -363,15 +368,37 @@ def on_session_end(session_id="", completed=None, failed=None, interrupted=None,
                      "interrupted": bool(interrupted)})
 
 
+def _gateway_headers(request, envelope, task, sensitivity):
+    """Envelope headers for the Company LLM gateway, merged into ``extra_headers``."""
+    headers = request.get("extra_headers")
+    headers = dict(headers) if isinstance(headers, dict) else {}
+    headers.update({
+        "X-OAOS-Profile": envelope["profile"],
+        "X-OAOS-Actor": envelope["actor_id"],
+        "X-OAOS-Task-Class": task,
+        "X-OAOS-Request-Id": envelope["request_id"],
+    })
+    if sensitivity == "sensitive":
+        headers["X-OAOS-Sensitivity"] = "sensitive"
+    request["extra_headers"] = headers
+
+
 def llm_request(request=None, session_id="", **_kwargs):
-    """Middleware (sync): replace only ``model`` with the Company routing decision."""
+    """Middleware (sync): the Company routing decision replaces ``model``; the gateway envelope
+    headers are added."""
     request = dict(request or {})
     try:
         task = _setting("OAOS_GOVERNANCE_TASK_CLASS", "default") or "default"
-        answer = _call("route", dict(_envelope(session_id), task_class=task))
+        sensitivity = _setting("OAOS_GOVERNANCE_SENSITIVITY", "normal") or "normal"
+        envelope = _envelope(session_id)
+        payload = dict(envelope, task_class=task)
+        if sensitivity == "sensitive":
+            payload["sensitivity"] = "sensitive"
+        answer = _call("route", payload)
         model = answer.get("model")
         if answer.get("decision") in ("allow", "fallback") and isinstance(model, str) and model:
             request["model"] = model
+            _gateway_headers(request, envelope, task, sensitivity)
             return {"request": request, "reason": "company route " + answer["decision"],
                     "source": "oaos-governance"}
         reason = "company route denied"

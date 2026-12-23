@@ -18,6 +18,10 @@
 //!   longer than `OAOS_COMPANY_PROFILE_MAX_TOKEN_TTL` (default 7200 s) never leave the Vault;
 //!   expired tokens are removed. For a revoked profile or a member who left, the block, the
 //!   token file and the route are removed.
+//! * With `OAOS_COMPANY_LLM_GATEWAY_URL` (C20, ADR 0001 R4) `provision` also points the
+//!   profile's model provider at the Company LLM gateway (`model.provider: custom`,
+//!   `model.base_url`, `model.key_env: OAOS_LLM_GATEWAY_KEY`) and the sync writes the profile's
+//!   governance token as that key: the profile has no provider key of its own.
 //! * `revoke` revokes the profile and its token in PostgreSQL, then clears the files and route.
 //! * `check` is the file-level read-back (exit 0 pass, 1 fail, 3 blocked).
 //!
@@ -152,7 +156,17 @@ impl Settings {
             },
             None => DEFAULT_MAX_TTL,
         };
-        let llm_gateway = non_empty(&env, "OAOS_COMPANY_LLM_GATEWAY_URL").map(str::to_owned);
+        let llm_gateway = match non_empty(&env, "OAOS_COMPANY_LLM_GATEWAY_URL") {
+            None => None,
+            Some(url) if gateway_url_ok(url) => Some(url.trim_end_matches('/').to_owned()),
+            Some(_) => {
+                return Err((
+                    1,
+                    "OAOS_COMPANY_LLM_GATEWAY_URL must be http://127.0.0.1:PORT/v1 (loopback)."
+                        .into(),
+                ));
+            }
+        };
         Ok(Settings {
             env_file: env_file.clone(),
             org,
@@ -184,6 +198,26 @@ pub fn default_profile_name(project_user_id: &str) -> Option<String> {
     let name: String = format!("oaos-{body}").chars().take(64).collect();
     profile_ok(&name).then_some(name)
 }
+
+/// The gateway is loopback only: `http://127.0.0.1:<port>/v1` or `http://localhost:<port>/v1`.
+pub fn gateway_url_ok(url: &str) -> bool {
+    let url = url.trim_end_matches('/');
+    let Some(rest) = url
+        .strip_prefix("http://127.0.0.1:")
+        .or_else(|| url.strip_prefix("http://localhost:"))
+    else {
+        return false;
+    };
+    rest.strip_suffix("/v1")
+        .and_then(|port| port.parse::<u16>().ok())
+        .is_some_and(|port| port >= 1024)
+}
+
+/// The profile's provider key name for the gateway (`model.key_env`).
+pub const GATEWAY_KEY: &str = "OAOS_LLM_GATEWAY_KEY";
+/// Placeholder model: the plugin's `llm_request` replaces it with the routed model; the
+/// gateway refuses it when the plugin did not run.
+pub const ROUTED_MODEL: &str = "oaos-routed";
 
 fn platform_ok(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -404,17 +438,16 @@ pub fn env_name_part(provider: &str) -> Option<String> {
         .then_some(part)
 }
 
-/// The managed block: the profile name for the plugin, the R4 LLM gateway provider settings and
-/// one access token + expiry per provider.
+/// The managed block: the profile name for the plugin, the R4 LLM gateway key (the profile's
+/// governance token) and one access token + expiry per provider.
 pub fn managed_lines(
     profile: &str,
-    gateway: Option<(&str, &str)>,
+    gateway_key: Option<&str>,
     credentials: &[Credential],
 ) -> Vec<String> {
     let mut lines = vec![format!("OAOS_GOVERNANCE_PROFILE={profile}")];
-    if let Some((url, token)) = gateway {
-        lines.push(format!("OPENAI_BASE_URL={url}"));
-        lines.push(format!("OPENAI_API_KEY={token}"));
+    if let Some(token) = gateway_key {
+        lines.push(format!("{GATEWAY_KEY}={token}"));
     }
     for credential in credentials {
         if let Some(part) = env_name_part(&credential.provider) {
@@ -437,6 +470,7 @@ fn managed_key(line: &str) -> bool {
     let name = name.strip_prefix("export ").unwrap_or(name).trim();
     name == "OAOS_GOVERNANCE_PROFILE"
         || name == "OAOS_GOVERNANCE_TOKEN"
+        || name == GATEWAY_KEY
         || name.starts_with("OAOS_CRED_")
 }
 
@@ -706,6 +740,43 @@ fn set_route(settings: &Settings, row: &ProfileRow, add: bool) -> Result<bool, &
         .map_err(|()| "cannot enable gateway.multiplex_profiles")?;
     }
     Ok(true)
+}
+
+/// Point the profile's model provider at the Company LLM gateway (documented Hermes custom
+/// endpoint keys) and read it back.
+fn set_provider(settings: &Settings, profile: &str, url: &str) -> Result<(), &'static str> {
+    for (key, value) in [
+        ("model.provider", "custom"),
+        ("model.base_url", url),
+        ("model.key_env", GATEWAY_KEY),
+        ("model.default", ROUTED_MODEL),
+    ] {
+        hermes(settings, &["-p", profile, "config", "set", key, value])
+            .map_err(|()| "hermes config set failed")?;
+    }
+    if !provider_ok(settings, profile, url) {
+        return Err("provider read-back failed");
+    }
+    Ok(())
+}
+
+fn provider_ok(settings: &Settings, profile: &str, url: &str) -> bool {
+    let get = |key: &str| {
+        hermes(settings, &["-p", profile, "config", "get", key, "--json"])
+            .ok()
+            .and_then(|out| {
+                let line = out
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())?
+                    .trim()
+                    .to_owned();
+                serde_json::from_str::<Value>(&line).ok()
+            })
+    };
+    get("model.provider") == Some(json!("custom"))
+        && get("model.base_url") == Some(json!(url))
+        && get("model.key_env") == Some(json!(GATEWAY_KEY))
 }
 
 // --- plugin and token -----------------------------------------------------------------------
@@ -981,6 +1052,12 @@ fn provision(settings: &Settings, db: &Db, request_id: &str, options: &Options) 
         eprintln!("{PLUGIN} for {profile}: {message}.");
         return 1;
     }
+    if let Some(url) = &settings.llm_gateway
+        && let Err(message) = set_provider(settings, &profile, url)
+    {
+        eprintln!("LLM gateway provider for {profile}: {message}.");
+        return 1;
+    }
     match set_route(settings, &row, true) {
         Ok(_) => {}
         Err(message) => {
@@ -1089,11 +1166,8 @@ fn sync(settings: &Settings, db: &Db, request_id: &str) -> i32 {
         };
         let gateway_token =
             read_token(settings, &row.profile).filter(|_| token_file_ok(settings, row));
-        let gateway = match (&settings.llm_gateway, &gateway_token) {
-            (Some(url), Some(token)) => Some((url.as_str(), token.as_str())),
-            _ => None,
-        };
-        let block = managed_lines(&row.profile, gateway, &credentials);
+        let gateway_key = settings.llm_gateway.as_ref().and(gateway_token.as_deref());
+        let block = managed_lines(&row.profile, gateway_key, &credentials);
         match update_env(&dir, &block) {
             Ok(removed) => {
                 let written = i32::try_from(credentials.len()).unwrap_or(64);
@@ -1178,6 +1252,10 @@ fn check(settings: &Settings, db: &Db, request_id: &str) -> i32 {
                 Some("pinned plugin")
             } else if !route_present(&routes, &row.profile, &row.platform, &row.project_user) {
                 Some("route")
+            } else if let Some(url) = &settings.llm_gateway
+                && (!gateway_key_ok(&env, row) || !provider_ok(settings, &row.profile, url))
+            {
+                Some("LLM gateway provider")
             } else {
                 None
             }
@@ -1206,6 +1284,21 @@ fn check(settings: &Settings, db: &Db, request_id: &str) -> i32 {
         .count();
     println!("Profiles: live={live} used={used} failed={failures}");
     i32::from(failures > 0)
+}
+
+/// The managed `OAOS_LLM_GATEWAY_KEY` is the profile's live member-bound token.
+fn gateway_key_ok(env: &str, row: &ProfileRow) -> bool {
+    let prefix = format!("{GATEWAY_KEY}=");
+    let values: Vec<&str> = env
+        .lines()
+        .filter_map(|l| l.strip_prefix(&prefix))
+        .collect();
+    values.len() == 1
+        && row.token_bound
+        && row
+            .token_hash
+            .as_deref()
+            .is_some_and(|hash| super::util::ct_eq(&sha256_hex(values[0]), hash))
 }
 
 fn list(settings: &Settings, db: &Db, request_id: &str) -> i32 {
@@ -1306,11 +1399,23 @@ mod tests {
         );
         let (cleared, removed) = replace_block(&new, &[]);
         assert_eq!((cleared.as_str(), removed), ("A=1\n# keep\nB=2\n", 3));
-        let (gw, _) = replace_block(
-            "",
-            &managed_lines("p", Some(("http://127.0.0.1:8766/v1", "T")), &[]),
+        let (gw, removed) = replace_block(
+            "OAOS_LLM_GATEWAY_KEY=old\n",
+            &managed_lines("p", Some("T"), &[]),
         );
-        assert!(gw.contains("OPENAI_BASE_URL=http://127.0.0.1:8766/v1\nOPENAI_API_KEY=T\n"));
+        assert!(gw.contains("OAOS_GOVERNANCE_PROFILE=p\nOAOS_LLM_GATEWAY_KEY=T\n") && removed == 1);
+        assert!(
+            gateway_url_ok("http://127.0.0.1:8766/v1")
+                && gateway_url_ok("http://localhost:9000/v1/")
+        );
+        for bad in [
+            "https://127.0.0.1:8766/v1",
+            "http://10.0.0.1:8766/v1",
+            "http://127.0.0.1:80/v1",
+            "http://127.0.0.1:8766",
+        ] {
+            assert!(!gateway_url_ok(bad), "{bad}");
+        }
     }
 
     #[test]

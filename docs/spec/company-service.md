@@ -2,7 +2,7 @@
 <!-- Company edition: see LICENSE-COMPANY at the repository root. -->
 # Company 콘솔 서비스 `oaos-company serve` 명세 (ADR 0003 R3-b)
 
-- 상태: 구현(R3-b, 2026-12-03). 거버넌스 API·콘솔 승인 화면·D-DB1/D-DB2(R3-c, ADR 0001 R1·R2, 2026-12-03)는 §11, 구성원 프로필(R3-e, ADR 0001 R3, 2026-12-03)은 §12. 옛 구현(`editions/company/app/console_app.py`·`console.py`·`project_api.py`)은 대체 경로로 남는다. 제거는 R4.
+- 상태: 구현(R3-b, 2026-12-03). 거버넌스 API·콘솔 승인 화면·D-DB1/D-DB2(R3-c, ADR 0001 R1·R2, 2026-12-03)는 §11, 구성원 프로필(R3-e, ADR 0001 R3, 2026-12-03)은 §12, LLM 게이트웨이(ADR 0001 R4)는 §13. 옛 구현(`editions/company/app/console_app.py`·`console.py`·`project_api.py`)은 대체 경로로 남는다. 제거는 R4.
 - 관련: [ADR 0003](../adr/0003-rust-language-transition.md) §2·§2.1·§3 R3·§4, [ADR 0001](../adr/0001-company-runtime-governance.md)(거버넌스 API, R3-c), [Company 설계](../company-design.md) §6·§8·O2·O3·O6·O9, [Company README](../../editions/company/README.md) C09·C10, [Vault·이전 명세](company-vault.md)(R3-a).
 - 순서: ADR 0003 §2의 완성도 우선 원칙대로 ① 기능 명세(§2~§6) → ② 옛 구현 감사(§8) → ③ 시험 보강(§7) → ④ 구현 → ⑤ 측정(§9).
 
@@ -98,7 +98,7 @@ POST 공통 순서(옛 구현과 같음): ① `Origin`이 있고 `OAOS_COMPANY_H
 
 - `llm_router.rs`: `Model.usable()`(티어·과금 방식·승인·상한·지출) → 기본 경로 대체, 1차 호출 실패 시 사용 가능한 대체 모델로 한 번 재시도(문맥 그대로), 쓸 수 있는 모델이 없으면 거부. 오류에 공급자 오류 문구를 담지 않는다(Python은 담음).
 - `adapters.rs`: 공급자 선택(`skip` 기본)·조직 앱 확인 후에만 호출, Slack 서명(`v0=` HMAC)·시각 차 300초·재전송 거부, 수신자 경로(미등록·비활성·비서 없음), Notion 명시 공유·ACL 버전, 개인 위임의 owner·공급자·활성·읽기 전용 범위·범위 변경 확인.
-- 두 모듈은 `company-c16-smoke.sh`·`company-adapters-smoke.sh`의 Python 단언을 하나씩 옮긴 단위 시험을 가진다. **옛 서비스도 이 둘을 import하지 않는다**(HTTP 경로 없음, 직접 확인). `llm_router::Model::usable()`은 R3-c부터 거버넌스 `/route`가 DB 판정 뒤 한 번 더 확인하는 데 쓴다(§11.2). 나머지(대체 재시도 `Router`, 어댑터)의 런타임 연결(Slack 이벤트·OAuth 콜백)은 ADR 0001 R4·R5 범위이고 그때까지 쓰이지 않는다(`dead_code` 허용을 모듈에 한정).
+- 두 모듈은 `company-c16-smoke.sh`·`company-adapters-smoke.sh`의 Python 단언을 하나씩 옮긴 단위 시험을 가진다. **옛 서비스도 이 둘을 import하지 않는다**(HTTP 경로 없음, 직접 확인). `llm_router::Model::usable()`은 R3-c부터 거버넌스 `/route`가 DB 판정 뒤 한 번 더 확인하는 데 쓴다(§11.2). 대체 재시도는 R4 LLM 게이트웨이(§13)가 같은 규칙(1차 실패 시 사용 가능한 대체 모델로 한 번)으로 직접 구현한다 — 스트림을 그대로 넘겨야 해서 결과를 모아 돌려주는 `Router` 함수형 인터페이스는 쓰지 않았다. 어댑터의 런타임 연결(Slack 이벤트·OAuth 콜백)은 R5 범위다(`dead_code` 허용을 모듈에 한정).
 
 ## 7. 시험
 
@@ -151,7 +151,7 @@ Python RSS에는 요청마다 뜨는 `psql` 자식 프로세스가 빠져 있다
 ## 10. 남은 것
 
 - Python 유지(R4에서 제거): `console_app.py`·`console.py`·`project_api.py`(대체 경로, 단계가 항상 설치), `health.py`(C02 임시 health — C09가 유닛을 교체하므로 옮기지 않음), `llm_router.py`·`integration_adapters.py`(스모크의 Python 단언이 그대로 사용), `vault.py`(R3-a 대체 경로).
-- R3-c 완료분은 §11. C18 단계 연결은 R3-d([단계 명세](company-stages.md)). 남은 것: D-S3(4xx 분리 제안), ADR 0001 R4·R5(LLM 게이트웨이·OAuth/Slack). R3 프로필 자동화는 §12.
+- R3-c 완료분은 §11. C18 단계 연결은 R3-d([단계 명세](company-stages.md)). 남은 것: D-S3(4xx 분리 제안), ADR 0001 R5(OAuth/Slack). R3 프로필 자동화는 §12, R4 LLM 게이트웨이는 §13.
 
 ## 11. 거버넌스 API (ADR 0001 R1·R2, R3-c, 2026-12-03)
 
@@ -248,7 +248,7 @@ ADR 0001 §3.5(자격 격리: owner == credential == provider == output)를 런�
 
 - Company 계정의 다중 프로필 Hermes 게이트웨이 유닛(봇 자격·`hermes-gateway.service`가 아닌 이름 — [단계 명세](company-stages.md) §8 A9)과 실제 Mattermost 두 구성원 왕복: C19 read-back의 MANUAL 행이 기다린다.
 - 접근 토큰 갱신(refresh)과 공급자 설정: R5.
-- 프로필 `config.yaml`의 모델 공급자를 LLM 게이트웨이로 고정: R4.
+- ~~프로필 `config.yaml`의 모델 공급자를 LLM 게이트웨이로 고정: R4.~~ → §13(C20).
 
 ### 12.7 시험
 
@@ -257,3 +257,34 @@ ADR 0001 §3.5(자격 격리: owner == credential == provider == output)를 런�
 | 단위 `cargo test -p oaos-company` | 기본 프로필 이름, 내보내기 규칙(수명·문자·refresh 제외), 관리 블록 교체·제거·심은 키 제거, 경로 병합(같은 구성원 DM 경로 교체·다른 경로 유지·회수), 환경 이름, 옵션 반복 거부 | 통과 |
 | `editions/company/readback/c19-readback.sql` | SQL 계약(§[단계 명세](company-stages.md) 5.2) | 스모크에서 통과 |
 | `bootstrap/tests/company-c19-smoke.sh` | 027·정의자, read-back과 회귀 2종, 모의 Hermes CLI로 `provision`(디렉터리 0700, 토큰 0600·결속·해시, 고정 플러그인·활성화, 경로·멀티플렉스, `.env` 기존 줄 유지, 본인 토큰만·refresh 없음·출력 없음, 충돌·미등록·`default` 거부, 멱등), 교차 사용(구성원 A 프로필 토큰 + 구성원 B ACTOR → 403·플러그인 차단·감사, 멀티플렉스 범위 모의로 플러그인이 자기 프로필 토큰을 씀), 만료·장수명·회전·심은 자격, 정지(즉시 401 → 동기화가 파일·경로 제거, 다른 구성원 경로 유지)·`revoke`, C19 단계 두 구현 | 통과 |
+
+## 13. LLM 게이트웨이 (ADR 0001 R4, R3-e, 2026-12-03)
+
+ADR 0001 §3.6. 구성원 프로필의 모델 공급자를 Company 루프백 게이트웨이로 고정해, 공급자 호출마다 Company 라우팅 판정을 다시 거치게 한다. R3-c까지는 플러그인 `llm_request`가 `model`만 바꾸고 오류 시 그대로 보냈다(Hermes 미들웨어는 fail-open) — 이제는 게이트웨이가 판정 없는 요청을 막는다.
+
+### 13.1 LiteLLM 대신 Rust 프록시
+
+ADR §3.6은 "LiteLLM 등"을 예로 들었다. 채택하지 않은 이유: ① 판정의 정본은 Company DB(`llm_route_decision`, 016 과금 승인, 예산 카운터)와 거버넌스 토큰·ACTOR 결속인데 LiteLLM은 자체 가상 키·예산·DB를 두어 정본이 둘이 된다. ② 상시 서비스는 Rust(ADR 0003)이고 Python 프록시는 의존성 트리가 크다. ③ 필요한 것은 OpenAI 호환 `chat/completions` 한 경로와 스트림 중계뿐이다. LiteLLM을 써야 할 문서화된 이유(다중 공급자 형식 변환 등)는 이 범위에 없었다 — 공급자는 OpenAI 호환 엔드포인트만 받는다.
+
+### 13.2 `oaos-company llm-gateway`
+
+- 수신: `127.0.0.1:$OAOS_COMPANY_LLM_GATEWAY_PORT`(기본 8766)만, 작업자 16. nginx 경로 없음. 유닛 `oaos-company-llm.service`(C20, `EnvironmentFile`=Company `.env`, 작업 유닛 경화).
+- 경로: `GET /health` → `{"status":"ok"}` · `POST /v1/chat/completions` · `GET /v1/models`(호출자에게 지금 쓸 수 있는 모델) · 그 밖 404, 메서드 405. 오류는 언제나 OpenAI 모양 `{"error":{"message","type","code"},"request_id"}`(코드는 분류만).
+- 인증: `Authorization: Bearer <프로필 거버넌스 토큰>` + `X-OAOS-Profile` + `X-OAOS-Actor` → `governance_authenticate`(§11.1과 같음: 다른 프로필 토큰·폐기 토큰 401 `invalid_token`, 머리글 없음 401 `envelope`, 다른 구성원 403 `actor_mismatch`, 미등록 403 `unregistered_actor`). 선택 머리글 `X-OAOS-Task-Class`(기본 `default`), `X-OAOS-Sensitivity: sensitive`, `X-OAOS-Request-Id`(UUID → `company.request_id`).
+- 판정(인증된 구성원 세션, 실행 역할): `llm_route_decision(task)` + 선택·대체 모델의 과금 사실 → `Model::usable()`(사용량 과금은 다른 관리자가 결정한 C16/C07 승인·양수 상한·남은 예산이 있어야 함; DB 판정을 한 번 더). `sensitive`이면 premium 거부(403 `sensitivity_tier`). **요청의 `model`이 판정된 모델이어야 한다** — 플러그인의 `oaos-route-denied`·클라이언트가 고른 다른 모델은 403 `model_not_routed`. DB 판정 거부는 403(이유 코드 그대로), 과금 재확인 거부는 403 `oaos_billing_denied`.
+- 공급자 호출: `OAOS_COMPANY_LLM_<PROVIDER>_BASE_URL`(`https://…`, 또는 루프백 `http://`)의 `/chat/completions`, 키는 C16의 `<PROVIDER>_API_KEY`(없으면 머리글 없이 — 로컬 모델). 클라이언트 `Authorization`·`X-OAOS-*`는 넘기지 않는다. 리다이렉트 끔, 연결 10초·전체 `OAOS_COMPANY_LLM_TIMEOUT`(기본 300초).
+- 대체: 1차 모델이 응답 없음·429·5xx면 그 응답은 넘기지 않고 사용 가능한 대체 모델로 한 번 재시도, 없으면 502 `provider_unavailable`(공급자 본문 없음). 그 밖 응답(4xx 포함)은 상태·본문·`Content-Type` 그대로 중계하고 `X-OAOS-Model`에 실제 모델을 단다.
+- 사용량: JSON 응답의 `usage.total_tokens`(없으면 prompt+completion), 스트림(`text/event-stream`)은 그대로 흘려보내며 마지막 `usage` 조각을 읽는다 — 사용량 과금 모델이면 `stream_options.include_usage`를 켠다. 본문이 끝나면(또는 클라이언트가 끊으면) `record_llm_usage(model, task, success|fallback|failure, units, cost)`, 비용 = units × `OAOS_COMPANY_LLM_<PROVIDER>_USD_PER_1K_TOKENS`/1000(정액 모델 0). 실패한 1차 시도도 `failure`로 남는다.
+- 감사: 요청마다 `routing/llm_gateway`(`c07_record_audit`, 구성원·요청 ID) — 메타데이터는 프로필·공급자·모델·tier·판정·대체 여부·상태 코드뿐(프롬프트·키 없음).
+
+### 13.3 플러그인·프로필 연결
+
+- 플러그인 `llm_request`: `/route` 판정으로 `model`을 바꾸고 `extra_headers`에 `X-OAOS-Profile`·`X-OAOS-Actor`·`X-OAOS-Task-Class`·`X-OAOS-Request-Id`(+`OAOS_GOVERNANCE_SENSITIVITY=sensitive`면 `X-OAOS-Sensitivity`)를 더한다(기존 머리글 유지). Hermes는 `api_kwargs`를 OpenAI 클라이언트에 넘기고 `extra_headers`는 HTTP 머리글이 된다(`agent/turn_api_request.py`가 같은 방식으로 머리글을 단다). 경로 실패면 `oaos-route-denied`이고 머리글이 없다 → 게이트웨이가 거부.
+- 프로필(`profile provision`, `OAOS_COMPANY_LLM_GATEWAY_URL`=`http://127.0.0.1:<포트>/v1`일 때): Hermes 문서의 사용자 정의 엔드포인트 키로 `model.provider: custom`, `model.base_url`, `model.key_env: OAOS_LLM_GATEWAY_KEY`, `model.default: oaos-routed`(플러그인이 바꾸지 않으면 거부되는 자리표시) → 다시 읽어 확인. `sync`가 관리 블록에 `OAOS_LLM_GATEWAY_KEY=<프로필 토큰>`을 쓴다. 프로필에는 공급자 키가 없다. `profile check`는 키가 살아 있는 결속 토큰과 같고 공급자 설정이 게이트웨이인지 확인한다(바뀌면 `LLM gateway provider` FAIL, `provision`이 고친다).
+
+### 13.4 시험
+
+| 시험 | 내용 | 결과(2026-12-03) |
+|---|---|---|
+| 단위 `cargo test -p oaos-company` | 판정 계획(기본·premium+대체·DB 대체·미승인·상한·sensitive·모델 불일치·거부 경로), 재시도 조건, 공급자 URL(https·루프백만), 사용량(JSON·스트림 중계 바이트 동일), 게이트웨이 URL·관리 키 | 통과 |
+| `bootstrap/tests/company-c20-smoke.sh` | 가짜 공급자 2개(키 없는 정액 standard, 키·단가 있는 사용량 premium). 과금: 승인 없이·본인 승인으로는 모델 행이 생기지 않음, 다른 관리자 승인 후 생성. 인증 6종(공급자 호출 0). 기본 경로(키·`X-OAOS-*` 미전달), 모델 불일치 4종, G13 SKIP → DB 대체, G13 선택 → premium(회사 키, 0.03 USD 기록), sensitive 거부, 503·429 → 대체(실패+대체 사용량 행), 스트림 중계·`include_usage`·0.06 USD, 승인자 제거·상한 도달 → 대체, 대체 없는 공급자 장애 502, 감사에 프롬프트·키 없음, 토큰 폐기 즉시 401. 플러그인 `llm_request` → 실제 `/route`(소켓) → 머리글 → 게이트웨이 → 공급자, 실패 시 거부 자리표시. 프로필 공급자 설정·키·변경 감지·복구. C20 단계 두 구현 | 통과 |

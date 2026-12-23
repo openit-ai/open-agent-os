@@ -8,7 +8,7 @@
 |---|---|
 | `pre_tool_call` | `POST /company/api/v1/authorize` — 액션 `tool.<toolset>.<tool>`(도구 레지스트리의 toolset) 또는 `mcp.<server>.<tool>`(toolset `mcp-<server>`), 정규화한 인자의 SHA-256(비밀 이름 값·1 KiB 넘는 본문은 해시로 바꾼 뒤 계산, 인자 값은 보내지 않음). `allow`면 실행, `pending`·`deny`면 `{"action": "block"}`. `pending` 메시지는 "관리자 승인 대기(요청 #id, 10분) — 승인 후 다시 요청하세요". Hermes 자체 승인 게이트(`approve`)는 쓰지 않는다(요청자 본인이 승인할 수 있으므로). |
 | `post_tool_call`, `on_session_start`, `on_session_end` | `POST /company/api/v1/audit` — 상태·소요 시간·플랫폼 같은 요약만(결과 본문·인자 없음). 실패해도 Hermes에 예외를 올리지 않는다. |
-| `llm_request` 미들웨어 | `POST /company/api/v1/route` — 판정된 `model`만 바꾼다. 거부·오류면 어떤 공급자도 받지 않는 `oaos-route-denied`로 바꾼다. |
+| `llm_request` 미들웨어 | `POST /company/api/v1/route` — 판정된 `model`로 바꾸고 `extra_headers`에 Company LLM 게이트웨이 머리글(`X-OAOS-Profile`·`X-OAOS-Actor`·`X-OAOS-Task-Class`·`X-OAOS-Request-Id`, 필요하면 `X-OAOS-Sensitivity`)을 더한다(R4). 거부·오류면 `oaos-route-denied`로 바꾸고 머리글은 없다 — 프로필의 공급자인 게이트웨이가 둘 다 거부한다. |
 
 **실패 시 차단(fail-closed)**: 시간 초과·연결 실패·토큰 오류·예상 밖 응답은 차단이다. 예외는 하나 — 60초 안에 정책 `allow`(읽기 도구)로 판정된 같은 액션은 API가 잠시 응답하지 않아도 실행한다. Hermes도 `pre_tool_call` 예외·시간 초과(`plugins.hook_callback_timeout`, 기본 30초)를 차단으로 처리한다.
 
@@ -24,6 +24,7 @@
 | `OAOS_GOVERNANCE_ACTOR` | 없음 | 게이트웨이 ACTOR가 없을 때만(소유자 CLI). 개인 프로필 토큰이면 그 구성원만 통과 |
 | `OAOS_GOVERNANCE_TIMEOUT` | 5 | 요청 시간 제한(초, 0.5~25) |
 | `OAOS_GOVERNANCE_TASK_CLASS` | `default` | `/route`에 보낼 작업 분류 |
+| `OAOS_GOVERNANCE_SENSITIVITY` | `normal` | `sensitive`면 premium 모델로 보내지 않는다(`/route`·게이트웨이) |
 
 요청자는 `gateway.session_context.get_session_env("HERMES_SESSION_ACTOR_ID")`(이번 턴을 보낸 사람의 Project 사용자 ID)다. 공유 채널에서도 ACTOR 기준으로 판정한다.
 
