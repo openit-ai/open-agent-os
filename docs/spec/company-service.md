@@ -2,7 +2,7 @@
 <!-- Company edition: see LICENSE-COMPANY at the repository root. -->
 # Company 콘솔 서비스 `oaos-company serve` 명세 (ADR 0003 R3-b)
 
-- 상태: 구현(R3-b, 2026-12-03). 거버넌스 API·콘솔 승인 화면·D-DB1/D-DB2(R3-c, ADR 0001 R1·R2, 2026-12-03)는 §11. 옛 구현(`editions/company/app/console_app.py`·`console.py`·`project_api.py`)은 대체 경로로 남는다. 제거는 R4.
+- 상태: 구현(R3-b, 2026-12-03). 거버넌스 API·콘솔 승인 화면·D-DB1/D-DB2(R3-c, ADR 0001 R1·R2, 2026-12-03)는 §11, 구성원 프로필(R3-e, ADR 0001 R3, 2026-12-03)은 §12, LLM 게이트웨이(ADR 0001 R4)는 §13, OAuth 콜백·Slack 이벤트(R5)는 §14. 옛 구현(`editions/company/app/console_app.py`·`console.py`·`project_api.py`)은 대체 경로로 남는다. 제거는 R4.
 - 관련: [ADR 0003](../adr/0003-rust-language-transition.md) §2·§2.1·§3 R3·§4, [ADR 0001](../adr/0001-company-runtime-governance.md)(거버넌스 API, R3-c), [Company 설계](../company-design.md) §6·§8·O2·O3·O6·O9, [Company README](../../editions/company/README.md) C09·C10, [Vault·이전 명세](company-vault.md)(R3-a).
 - 순서: ADR 0003 §2의 완성도 우선 원칙대로 ① 기능 명세(§2~§6) → ② 옛 구현 감사(§8) → ③ 시험 보강(§7) → ④ 구현 → ⑤ 측정(§9).
 
@@ -38,6 +38,8 @@
 | POST `/company/logout` | 세션+CSRF면 폐기·쿠키 삭제, 아니면 쿠키 그대로 `/company/login` | 303 · 503 |
 | GET `/company/console/approvals` | 관리자 세션: 조직의 대기 중 JIT 승인 요청 표와 승인·거부 폼(본인 요청에는 폼 없음). 구성원 403, 세션 없음 → 로그인 303. **Rust만**(§11.4) | 200 · 303 · 403 · 503 |
 | POST `/company/console/approvals/decide` | 관리자 세션+CSRF, `approval_id`·`decision=approve|deny` → C07 `decide_approval`(요청자 본인은 `self_denied`). **Rust만** | 200 · 400 · 403 · 503 |
+| GET `/company/oauth/start?provider=` · GET `/company/oauth/callback` | 구성원 본인 OAuth 위임(§14.1). **Rust만** | 303 · 200 · 400 · 403 · 409 · 429 · 502 · 503 |
+| POST `/company/slack/events` | Slack Events API 수신(§14.2, 폼 POST 공통 순서 밖). **Rust만** | 200 · 400 · 401 · 503 |
 | `/company/api/v1/*` | ADR 0001 거버넌스 API — **유닉스 소켓에서만**(§11). TCP(nginx 뒤)에서는 다른 미지 경로와 같은 404 | 404 |
 | 그 밖의 GET·POST 경로 | `not found\n` | 404 |
 | GET·POST 외 메서드(HEAD 포함) | `BaseHTTPRequestHandler.send_error(501)` 모양 | 501 |
@@ -98,7 +100,7 @@ POST 공통 순서(옛 구현과 같음): ① `Origin`이 있고 `OAOS_COMPANY_H
 
 - `llm_router.rs`: `Model.usable()`(티어·과금 방식·승인·상한·지출) → 기본 경로 대체, 1차 호출 실패 시 사용 가능한 대체 모델로 한 번 재시도(문맥 그대로), 쓸 수 있는 모델이 없으면 거부. 오류에 공급자 오류 문구를 담지 않는다(Python은 담음).
 - `adapters.rs`: 공급자 선택(`skip` 기본)·조직 앱 확인 후에만 호출, Slack 서명(`v0=` HMAC)·시각 차 300초·재전송 거부, 수신자 경로(미등록·비활성·비서 없음), Notion 명시 공유·ACL 버전, 개인 위임의 owner·공급자·활성·읽기 전용 범위·범위 변경 확인.
-- 두 모듈은 `company-c16-smoke.sh`·`company-adapters-smoke.sh`의 Python 단언을 하나씩 옮긴 단위 시험을 가진다. **옛 서비스도 이 둘을 import하지 않는다**(HTTP 경로 없음, 직접 확인). `llm_router::Model::usable()`은 R3-c부터 거버넌스 `/route`가 DB 판정 뒤 한 번 더 확인하는 데 쓴다(§11.2). 나머지(대체 재시도 `Router`, 어댑터)의 런타임 연결(Slack 이벤트·OAuth 콜백)은 ADR 0001 R4·R5 범위이고 그때까지 쓰이지 않는다(`dead_code` 허용을 모듈에 한정).
+- 두 모듈은 `company-c16-smoke.sh`·`company-adapters-smoke.sh`의 Python 단언을 하나씩 옮긴 단위 시험을 가진다. **옛 서비스도 이 둘을 import하지 않는다**(HTTP 경로 없음, 직접 확인). `llm_router::Model::usable()`은 R3-c부터 거버넌스 `/route`가 DB 판정 뒤 한 번 더 확인하는 데 쓴다(§11.2). 대체 재시도는 R4 LLM 게이트웨이(§13)가 같은 규칙(1차 실패 시 사용 가능한 대체 모델로 한 번)으로 직접 구현한다 — 스트림을 그대로 넘겨야 해서 결과를 모아 돌려주는 `Router` 함수형 인터페이스는 쓰지 않았다. Slack 서명 계산(`SlackAdapter::signature`)은 R5 수신 경로(§14.2)가 쓴다. 나머지 어댑터 함수형 인터페이스는 단위 시험만 쓴다(`dead_code` 허용을 모듈에 한정).
 
 ## 7. 시험
 
@@ -151,7 +153,7 @@ Python RSS에는 요청마다 뜨는 `psql` 자식 프로세스가 빠져 있다
 ## 10. 남은 것
 
 - Python 유지(R4에서 제거): `console_app.py`·`console.py`·`project_api.py`(대체 경로, 단계가 항상 설치), `health.py`(C02 임시 health — C09가 유닛을 교체하므로 옮기지 않음), `llm_router.py`·`integration_adapters.py`(스모크의 Python 단언이 그대로 사용), `vault.py`(R3-a 대체 경로).
-- R3-c 완료분은 §11. C18 단계 연결은 R3-d([단계 명세](company-stages.md)). 남은 것: D-S3(4xx 분리 제안), ADR 0001 R3~R5(프로필 자동화·LLM 게이트웨이·OAuth/Slack).
+- R3-c 완료분은 §11. C18 단계 연결은 R3-d([단계 명세](company-stages.md)). 남은 것: D-S3(4xx 분리 제안), 실서비스(V3) 왕복. R3 프로필 자동화는 §12, R4 LLM 게이트웨이는 §13, R5 OAuth·Slack은 §14.
 
 ## 11. 거버넌스 API (ADR 0001 R1·R2, R3-c, 2026-12-03)
 
@@ -202,3 +204,118 @@ ADR 0001 §3의 결정을 이 서비스에 구현했다. Hermes 비서의 요청
 | 실제 Hermes 0.23.4 로더 | 임시 `HERMES_HOME`에 해시 고정 설치·`plugins.enabled` → `discover_plugins` → `pre_tool_call` 차단(소켓 없음)·`llm_request` 교체 | 수동 확인(CI 밖) |
 
 **단계 연결(R3-d, 2026-12-03)**: `install.sh --stage c18`·`company-verify.sh --phase c18 --read-back`이 들어왔다. 단계 이름 문법을 공용 Shell(`bootstrap/lib/common.sh`)·`evidence.py`·공유 상태 크레이트(`crates/oaos-shared`, `oaos`와 `oaos-company`가 함께 씀)에서 `c18`까지 넓혔다. 표·문구·시험은 [단계 명세](company-stages.md) §4.2·§5.1·§10.
+
+## 12. 구성원 프로필 (ADR 0001 R3, R3-e, 2026-12-03)
+
+ADR 0001 §3.5(자격 격리: owner == credential == provider == output)를 런타임에 연결한다. 구성원마다 Hermes 프로필 하나, 그 프로필에만 구성원 결속 거버넌스 토큰·고정 해시 플러그인·구성원 본인의 짧은 수명 접근 토큰을 둔다.
+
+### 12.1 확인한 Hermes 동작 (설치본 0.23.4, 커밋 `8fc0374`, 소스 직접 확인)
+
+- 프로필: `hermes profile create NAME`은 `<Hermes 루트>/profiles/NAME/`을 만든다(`hermes_cli/profiles.py` `create_profile`, 이름 `^[a-z0-9][a-z0-9_-]{0,63}$`, `default`는 예약). `--no-credentials`는 시작 프로필의 API 키·로그인·모델을 복사하지 않고, `--no-alias`는 `~/.local/bin` 래퍼를 만들지 않는다. 디렉터리는 계정 umask를 따른다(Ubuntu 0002 → 0775).
+- 라우팅: 기본 프로필 `config.yaml`의 `gateway.profile_routes` 목록(`gateway/profile_routing.py`) — 항목 `{name, platform, user_id, profile}`, `user_id`는 보낸 사람 ID와 정확히 같아야 하고(가중치 16), 경로가 고른 프로필은 **다중 프로필 게이트웨이**(`gateway.multiplex_profiles: true`)가 서비스하는 프로필이어야 한다(아니면 그 메시지를 거부, `gateway/run.py`). 공식 안내: `website/docs/user-guide/multi-profile-gateways.md` "Routing shared-bot chats to profiles".
+- 설정 읽기·쓰기: `hermes config get KEY --json`(설정 없으면 `[]`/`null`)·`hermes config set KEY VALUE`(목록은 YAML/JSON 문자열을 파싱, `hermes_cli/config.py` `_coerce_config_set_value`). 임시 `HERMES_HOME`으로 실제 CLI에서 확인했다.
+- **다중 프로필에서 `os.environ`은 시작 프로필의 것**이다. 프로필 `.env` 값은 `agent.secret_scope.get_secret_str`(턴마다 그 프로필 범위, 범위 없으면 실패), 프로필 홈은 `hermes_constants.get_hermes_home()`(문맥 덮어쓰기)로만 읽어야 한다. → R2 플러그인은 `os.environ`에서 토큰 경로·프로필 설정을 읽어, 라우팅된 구성원 턴에서 기본 프로필 토큰을 썼을 것이다(결함 **D-R3-1**, 이번에 고침: §12.5).
+
+### 12.2 명령 `oaos-company profile …`
+
+| 명령 | 동작 | 종료 |
+|---|---|---|
+| `provision ENV --member PROJECT_USER_ID [--profile NAME] [--platform mattermost] [--org SLUG]` | ① `runtime_profile_register`(027) ② 프로필 디렉터리가 없으면 `hermes profile create NAME --no-alias --no-credentials`, 이 계정 소유면 0700으로 ③ 파일 토큰이 살아 있는 결속 토큰과 다르면 `governance_issue_token`(구성원 결속) → `<프로필>/oaos-governance.token`(0600, 임시 파일+이름 바꾸기; 쓰기 실패면 즉시 폐기) ④ `bash <플러그인>/install.sh <프로필>`(원본 해시 확인·복사·복사본 확인) → `hermes -p NAME plugins enable oaos-governance` → `install.sh --check` ⑤ `gateway.profile_routes` 갱신(아래) ⑥ `sync` | 0 · 1 사용법·충돌·Hermes 실패 · 3 DB·조직·미등록 구성원 |
+| `revoke ENV --profile NAME` | `runtime_profile_revoke`(프로필 + 그 토큰 폐기) → 관리 블록·토큰 파일·경로 제거. 프로필 디렉터리(대화 이력)는 지우지 않는다 | 0 · 1 · 3 |
+| `sync ENV` | 모든 프로필 행: 살아 있는 프로필(프로필 활성 + 구성원 활성)은 관리 블록을 다시 쓰고 `runtime_profile_synced`(개수만 감사), 그 밖(회수·구성원 정지·퇴사)은 관리 블록·토큰 파일·경로를 지운다 | 0 · 1 일부 실패 · 3 DB |
+| `check ENV` | 파일 수준 read-back(§12.4) — 프로필마다 `PASS`/`FAIL (분류)` 한 줄, 끝에 `Profiles: live=N used=N failed=N` | 0 · 1 · 3 |
+| `list ENV` | 프로필·플랫폼·구성원·상태·토큰(`bound`·`used`)·동기화 여부 | 0 · 3 |
+
+설정(프로세스 환경 + `ENV`): `OAOS_COMPANY_HERMES_BIN`(기본 `hermes`), `OAOS_COMPANY_HERMES_HOME`(기본 `~/.hermes`, 절대 경로), `OAOS_COMPANY_PLUGIN_DIR`(기본 `~/.local/lib/oaos-company/plugins/oaos-governance`, C19가 복사), `OAOS_COMPANY_PROFILE_MAX_TOKEN_TTL`(기본 7200초, 61~86400), `OAOS_COMPANY_ORG_SLUG`. 기본 프로필 이름은 `oaos-<Project 사용자 ID 소문자, [a-z0-9_-] 밖은 ->`(64자까지). Hermes 호출은 `HERMES_HOME=<루트>`, 표준입력 없음, 출력 버림, 180초 제한.
+
+경로 갱신: 현재 목록에서 이 프로필에 대해 OAOS가 쓴 항목(`name` = `oaos-company-<프로필>`, 또는 `oaos-company-` 접두 + 같은 프로필)과, 같은 플랫폼·같은 `user_id`이고 `chat_id`·`guild_id`·`thread_id`가 없는 항목(같은 구성원의 다른 DM 경로)을 지우고 `{name, platform, user_id, profile}`을 더한다. 다른 경로(채널·서버 경로 등)는 그대로다. 쓰고 나서 다시 읽어 확인하고, `gateway.multiplex_profiles`가 `true`가 아니면 켠다.
+
+### 12.3 자격 동기화 — 짧은 수명 접근 토큰만
+
+- 읽기: 실행 역할로 `company.org_id`·`company.member_id`를 **그 프로필의 구성원**으로 두고 `company.secrets`(활성, `owner_id` = 구성원, 목적 `oauth_delegation`) 중 활성 위임(`integration_delegations`, `delegation_use_decision` = `allow`)이 가리키는 행만. C05 RLS(소유자·활성 구성원·활성 비서)가 다른 구성원 행을 돌려주지 않는다.
+- 열기: Vault 키(`ENV`의 `OAOS_COMPANY_VAULT_KEY_V<n>`)로 AES-256-GCM, 추가 데이터 = (조직, **이 구성원**, 공급자, `oauth_delegation`, `key_version`). 다른 구성원의 봉투는 열리지 않는다.
+- 내보내기: 평문 JSON의 `access_token`(공백·`#`·따옴표·`\`·`` ` ``·`$` 없는 인쇄 가능 ASCII, 8 KiB까지)과 `expires_at`(유닉스 초)만, **남은 수명 60초 초과·최대 수명(기본 7200초) 이하**일 때만. `refresh_token`·그 밖 필드·만료 없는 토큰·장수명 토큰은 Vault에 남는다. 만료된 토큰은 다음 동기화(타이머 5분)에서 지워진다. 갱신(refresh)은 R5 OAuth 공급자 설정과 함께 온다.
+- 쓰기: 프로필 `.env`(이 계정 소유 일반 파일, 0600, 임시 파일+fsync+이름 바꾸기)의 관리 블록 `# >>> oaos-company managed …` ~ `# <<< oaos-company managed <<<`: `OAOS_GOVERNANCE_PROFILE=<프로필>`, 공급자마다 `OAOS_CRED_<PROVIDER>_ACCESS_TOKEN`·`OAOS_CRED_<PROVIDER>_EXPIRES_AT`. 블록 밖에 같은 관리 키(`OAOS_GOVERNANCE_PROFILE`·`OAOS_GOVERNANCE_TOKEN`·`OAOS_CRED_*`)가 있으면 지운다(심은 값 제거). 다른 줄은 그대로.
+- 회수 연동(C05·C17): 구성원이 `active`에서 벗어나면(정지·퇴사·`c17_revoke_member`) 027 트리거가 **같은 트랜잭션에서** 프로필과 구성원 결속 토큰을 폐기하고, 014가 비서를, 004가 자격 봉투를 회수한다 → 플러그인은 다음 호출부터 401로 차단. 파일 정리는 다음 `sync`(타이머 ≤ 5분) 또는 `revoke`.
+
+### 12.4 read-back (`profile check`)
+
+살아 있는 프로필마다: 프로필 디렉터리(이 계정 소유, 그룹·기타 쓰기 없음)·`.env`(0600) → 관리 블록 있음 → **다른 살아 있는 구성원의 내보낼 수 있는 토큰 값이 파일 어디에도 없음**(블록 밖 포함) → 만료된 `EXPIRES_AT` 없음 → 토큰 파일(0600)의 SHA-256 = 살아 있는 구성원 결속 토큰 → `install.sh --check` → 경로(이름·플랫폼·`user_id`·프로필, `enabled`가 거짓 아님). 회수된 프로필마다: 관리 키·블록·다른 구성원 토큰 없음 → 토큰 파일 없음 → 그 프로필로 가는 경로 없음. 출력에 값은 없다(분류만).
+
+### 12.5 플러그인 변경 (D-R3-1)
+
+`oaos-governance` `__init__.py`: 설정은 `agent.secret_scope.get_secret_str`(없으면 `os.environ`), 토큰 파일 기본 경로는 `hermes_constants.get_hermes_home()`(없으면 `HERMES_HOME`/`~/.hermes`). 범위 없는 다중 프로필 읽기의 예외는 그대로 올라가 차단된다. `SHA256SUMS` 갱신. 단일 프로필(기존 R2 배치)에서는 동작이 같다.
+
+### 12.6 남은 것
+
+- Company 계정의 다중 프로필 Hermes 게이트웨이 유닛(봇 자격·`hermes-gateway.service`가 아닌 이름 — [단계 명세](company-stages.md) §8 A9)과 실제 Mattermost 두 구성원 왕복: C19 read-back의 MANUAL 행이 기다린다.
+- ~~접근 토큰 갱신(refresh)과 공급자 설정: R5.~~ → §14.3.
+- ~~프로필 `config.yaml`의 모델 공급자를 LLM 게이트웨이로 고정: R4.~~ → §13(C20).
+
+### 12.7 시험
+
+| 시험 | 내용 | 결과(2026-12-03) |
+|---|---|---|
+| 단위 `cargo test -p oaos-company` | 기본 프로필 이름, 내보내기 규칙(수명·문자·refresh 제외), 관리 블록 교체·제거·심은 키 제거, 경로 병합(같은 구성원 DM 경로 교체·다른 경로 유지·회수), 환경 이름, 옵션 반복 거부 | 통과 |
+| `editions/company/readback/c19-readback.sql` | SQL 계약(§[단계 명세](company-stages.md) 5.2) | 스모크에서 통과 |
+| `bootstrap/tests/company-c19-smoke.sh` | 027·정의자, read-back과 회귀 2종, 모의 Hermes CLI로 `provision`(디렉터리 0700, 토큰 0600·결속·해시, 고정 플러그인·활성화, 경로·멀티플렉스, `.env` 기존 줄 유지, 본인 토큰만·refresh 없음·출력 없음, 충돌·미등록·`default` 거부, 멱등), 교차 사용(구성원 A 프로필 토큰 + 구성원 B ACTOR → 403·플러그인 차단·감사, 멀티플렉스 범위 모의로 플러그인이 자기 프로필 토큰을 씀), 만료·장수명·회전·심은 자격, 정지(즉시 401 → 동기화가 파일·경로 제거, 다른 구성원 경로 유지)·`revoke`, C19 단계 두 구현 | 통과 |
+
+## 13. LLM 게이트웨이 (ADR 0001 R4, R3-e, 2026-12-03)
+
+ADR 0001 §3.6. 구성원 프로필의 모델 공급자를 Company 루프백 게이트웨이로 고정해, 공급자 호출마다 Company 라우팅 판정을 다시 거치게 한다. R3-c까지는 플러그인 `llm_request`가 `model`만 바꾸고 오류 시 그대로 보냈다(Hermes 미들웨어는 fail-open) — 이제는 게이트웨이가 판정 없는 요청을 막는다.
+
+### 13.1 LiteLLM 대신 Rust 프록시
+
+ADR §3.6은 "LiteLLM 등"을 예로 들었다. 채택하지 않은 이유: ① 판정의 정본은 Company DB(`llm_route_decision`, 016 과금 승인, 예산 카운터)와 거버넌스 토큰·ACTOR 결속인데 LiteLLM은 자체 가상 키·예산·DB를 두어 정본이 둘이 된다. ② 상시 서비스는 Rust(ADR 0003)이고 Python 프록시는 의존성 트리가 크다. ③ 필요한 것은 OpenAI 호환 `chat/completions` 한 경로와 스트림 중계뿐이다. LiteLLM을 써야 할 문서화된 이유(다중 공급자 형식 변환 등)는 이 범위에 없었다 — 공급자는 OpenAI 호환 엔드포인트만 받는다.
+
+### 13.2 `oaos-company llm-gateway`
+
+- 수신: `127.0.0.1:$OAOS_COMPANY_LLM_GATEWAY_PORT`(기본 8766)만, 작업자 16. nginx 경로 없음. 유닛 `oaos-company-llm.service`(C20, `EnvironmentFile`=Company `.env`, 작업 유닛 경화).
+- 경로: `GET /health` → `{"status":"ok"}` · `POST /v1/chat/completions` · `GET /v1/models`(호출자에게 지금 쓸 수 있는 모델) · 그 밖 404, 메서드 405. 오류는 언제나 OpenAI 모양 `{"error":{"message","type","code"},"request_id"}`(코드는 분류만).
+- 인증: `Authorization: Bearer <프로필 거버넌스 토큰>` + `X-OAOS-Profile` + `X-OAOS-Actor` → `governance_authenticate`(§11.1과 같음: 다른 프로필 토큰·폐기 토큰 401 `invalid_token`, 머리글 없음 401 `envelope`, 다른 구성원 403 `actor_mismatch`, 미등록 403 `unregistered_actor`). 선택 머리글 `X-OAOS-Task-Class`(기본 `default`), `X-OAOS-Sensitivity: sensitive`, `X-OAOS-Request-Id`(UUID → `company.request_id`).
+- 판정(인증된 구성원 세션, 실행 역할): `llm_route_decision(task)` + 선택·대체 모델의 과금 사실 → `Model::usable()`(사용량 과금은 다른 관리자가 결정한 C16/C07 승인·양수 상한·남은 예산이 있어야 함; DB 판정을 한 번 더). `sensitive`이면 premium 거부(403 `sensitivity_tier`). **요청의 `model`이 판정된 모델이어야 한다** — 플러그인의 `oaos-route-denied`·클라이언트가 고른 다른 모델은 403 `model_not_routed`. DB 판정 거부는 403(이유 코드 그대로), 과금 재확인 거부는 403 `oaos_billing_denied`.
+- 공급자 호출: `OAOS_COMPANY_LLM_<PROVIDER>_BASE_URL`(`https://…`, 또는 루프백 `http://`)의 `/chat/completions`, 키는 C16의 `<PROVIDER>_API_KEY`(없으면 머리글 없이 — 로컬 모델). 클라이언트 `Authorization`·`X-OAOS-*`는 넘기지 않는다. 리다이렉트 끔, 연결 10초·전체 `OAOS_COMPANY_LLM_TIMEOUT`(기본 300초).
+- 대체: 1차 모델이 응답 없음·429·5xx면 그 응답은 넘기지 않고 사용 가능한 대체 모델로 한 번 재시도, 없으면 502 `provider_unavailable`(공급자 본문 없음). 그 밖 응답(4xx 포함)은 상태·본문·`Content-Type` 그대로 중계하고 `X-OAOS-Model`에 실제 모델을 단다.
+- 사용량: JSON 응답의 `usage.total_tokens`(없으면 prompt+completion), 스트림(`text/event-stream`)은 그대로 흘려보내며 마지막 `usage` 조각을 읽는다 — 사용량 과금 모델이면 `stream_options.include_usage`를 켠다. 본문이 끝나면(또는 클라이언트가 끊으면) `record_llm_usage(model, task, success|fallback|failure, units, cost)`, 비용 = units × `OAOS_COMPANY_LLM_<PROVIDER>_USD_PER_1K_TOKENS`/1000(정액 모델 0). 실패한 1차 시도도 `failure`로 남는다.
+- 감사: 요청마다 `routing/llm_gateway`(`c07_record_audit`, 구성원·요청 ID) — 메타데이터는 프로필·공급자·모델·tier·판정·대체 여부·상태 코드뿐(프롬프트·키 없음).
+
+### 13.3 플러그인·프로필 연결
+
+- 플러그인 `llm_request`: `/route` 판정으로 `model`을 바꾸고 `extra_headers`에 `X-OAOS-Profile`·`X-OAOS-Actor`·`X-OAOS-Task-Class`·`X-OAOS-Request-Id`(+`OAOS_GOVERNANCE_SENSITIVITY=sensitive`면 `X-OAOS-Sensitivity`)를 더한다(기존 머리글 유지). Hermes는 `api_kwargs`를 OpenAI 클라이언트에 넘기고 `extra_headers`는 HTTP 머리글이 된다(`agent/turn_api_request.py`가 같은 방식으로 머리글을 단다). 경로 실패면 `oaos-route-denied`이고 머리글이 없다 → 게이트웨이가 거부.
+- 프로필(`profile provision`, `OAOS_COMPANY_LLM_GATEWAY_URL`=`http://127.0.0.1:<포트>/v1`일 때): Hermes 문서의 사용자 정의 엔드포인트 키로 `model.provider: custom`, `model.base_url`, `model.key_env: OAOS_LLM_GATEWAY_KEY`, `model.default: oaos-routed`(플러그인이 바꾸지 않으면 거부되는 자리표시) → 다시 읽어 확인. `sync`가 관리 블록에 `OAOS_LLM_GATEWAY_KEY=<프로필 토큰>`을 쓴다. 프로필에는 공급자 키가 없다. `profile check`는 키가 살아 있는 결속 토큰과 같고 공급자 설정이 게이트웨이인지 확인한다(바뀌면 `LLM gateway provider` FAIL, `provision`이 고친다).
+
+### 13.4 시험
+
+| 시험 | 내용 | 결과(2026-12-03) |
+|---|---|---|
+| 단위 `cargo test -p oaos-company` | 판정 계획(기본·premium+대체·DB 대체·미승인·상한·sensitive·모델 불일치·거부 경로), 재시도 조건, 공급자 URL(https·루프백만), 사용량(JSON·스트림 중계 바이트 동일), 게이트웨이 URL·관리 키 | 통과 |
+| `bootstrap/tests/company-c20-smoke.sh` | 가짜 공급자 2개(키 없는 정액 standard, 키·단가 있는 사용량 premium). 과금: 승인 없이·본인 승인으로는 모델 행이 생기지 않음, 다른 관리자 승인 후 생성. 인증 6종(공급자 호출 0). 기본 경로(키·`X-OAOS-*` 미전달), 모델 불일치 4종, G13 SKIP → DB 대체, G13 선택 → premium(회사 키, 0.03 USD 기록), sensitive 거부, 503·429 → 대체(실패+대체 사용량 행), 스트림 중계·`include_usage`·0.06 USD, 승인자 제거·상한 도달 → 대체, 대체 없는 공급자 장애 502, 감사에 프롬프트·키 없음, 토큰 폐기 즉시 401. 플러그인 `llm_request` → 실제 `/route`(소켓) → 머리글 → 게이트웨이 → 공급자, 실패 시 거부 자리표시. 프로필 공급자 설정·키·변경 감지·복구. C20 단계 두 구현 | 통과 |
+
+## 14. OAuth 콜백·Slack 이벤트 (ADR 0001 R5, company-design O3, R3-e, 2026-12-03)
+
+ADR 0001 §3.7. 선택 연동(G11·G12)의 수신 쪽이고, C11·C13·C14 read-back이 세는 `integration/external_roundtrip` 감사 행의 **기록 주체**다. 마이그레이션 028(`oaos-applied-with: 11`): `oauth_states`·`slack_events`, `runtime_oauth_*`·`runtime_slack_*` 정의자(`db-definers.sql`이 `runtime_*` 전체를 `oaos_company_definer`로). 실서비스 왕복은 V3(이 호스트에 없음) — 시험은 로컬 가짜 공급자로 한다.
+
+### 14.1 OAuth 위임 (`GET /company/oauth/start`, `GET /company/oauth/callback`)
+
+1. **시작**: 콘솔 세션(없으면 로그인 303) → `provider`는 `google_workspace`|`microsoft_365`(아니면 400) → 구성원 세션으로 읽은 조직 앱(선택·활성, 아니면 409)의 redirect URI가 정확히 `OAOS_COMPANY_HTTPS_ORIGIN` + `/company/oauth/callback`(아니면 409) → OAuth 설정(아래, 없으면 503) → 32바이트 nonce → `runtime_oauth_begin(세션 토큰 SHA-256, 공급자, nonce SHA-256)`(살아 있는 세션의 활성 구성원만, 10분, 구성원당 살아 있는 상태 5개까지 — 넘으면 429) → state = `nonce.만료.공급자코드.HMAC`(콘솔 비밀로 `oauth-state|nonce|만료|공급자|세션 해시`) → 303 동의 URL(`response_type=code`, `client_id`, `redirect_uri`, 앱의 읽기 전용 범위 + Google `openid email`·Microsoft `offline_access User.Read`, `state`, PKCE `code_challenge`(S256; verifier = base64url(HMAC(콘솔 비밀, `oauth-pkce|nonce`)) — 저장 없음), Google `access_type=offline&prompt=consent`, Microsoft `response_mode=query`).
+2. **콜백**: 세션 쿠키가 없으면(세션 쿠키가 `SameSite=Strict`라 공급자의 교차 사이트 리디렉트에는 실리지 않는다) 같은 URL + `resume=1`로 가는 200 중계 페이지(`Refresh` 머리글·링크) — 같은 사이트 이동에는 쿠키가 실린다. `resume=1`에도 없으면 로그인 303. 세션이 있으면 state HMAC·세션 결속·만료(≤10분) 확인(400) → `runtime_oauth_consume`(같은 세션·공급자, 미사용, 미만료; 거부돼도 소비 — 400) → `error` 파라미터면 `oauth_failed/consent_denied` 400 → 코드 교환(`grant_type=authorization_code`, client 자격, PKCE verifier) → **사용자 정보 왕복**(새 접근 토큰으로 Google `userinfo`의 `sub`·`hd`, Microsoft Graph `/me`의 `id`) → Google은 `hd` = 앱 workspace(아니면 403 `workspace_mismatch`) → `{access_token, refresh_token, expires_at, scope, token_type}`을 현재 Vault 키로 (조직, **이 구성원**, 공급자, `oauth_delegation`) 결속 봉투로 → 구성원 세션에서 이 공급자의 이전 위임·자격 회수 → `store_personal_secret` → `bind_delegation`(앱 범위만; 같은 subject가 다른 구성원에 묶여 있으면 `duplicate` → 새 자격 회수, 409) → `integration/external_roundtrip`(allow, `oauth_callback`, 메타데이터: 공급자·subject SHA-256 앞 16자·범위 수·refresh 유무) → 303 `/company/console`. 실패는 `integration/oauth_failed`(deny, 분류) 감사와 안내 페이지(토큰·코드·비밀 없음).
+3. **설정**(Company `.env` = 콘솔 유닛 `EnvironmentFile`): `GOOGLE_WORKSPACE_CLIENT_ID|SECRET`, `MICROSOFT_365_CLIENT_ID|SECRET`(C13·C14가 쓰는 이름), 끝점 기본값은 Google `accounts.google.com/o/oauth2/v2/auth`·`oauth2.googleapis.com/token`·`openidconnect.googleapis.com/v1/userinfo`, Microsoft `login.microsoftonline.com/<앱 tenant>/oauth2/v2.0/authorize|token`·`graph.microsoft.com/v1.0/me`. 덮어쓰기 `OAOS_COMPANY_OAUTH_<GOOGLE_WORKSPACE|MICROSOFT_365>_<AUTHORIZE|TOKEN|USERINFO>_URL`은 `https://` 또는 루프백 `http://`만. 리디렉트 끔, 15초. Vault 키는 같은 `.env`의 `OAOS_COMPANY_VAULT_KEY_*`. Microsoft의 테넌트 결속은 테넌트 전용 끝점(단일 테넌트 앱 등록)에 기댄다 — `/me`에는 테넌트가 없다(제안: `id_token`의 `tid` 확인, V3에서).
+
+### 14.2 Slack 이벤트 (`POST /company/slack/events`)
+
+- 폼 POST 공통 순서(Origin·Content-Type) 전에 분기한다(Slack은 JSON을 보낸다). 본문 1 B~1 MiB → `X-Slack-Signature` = `v0=` HMAC-SHA256(`SLACK_SIGNING_SECRET`, `v0:<시각>:<원본 본문>`), 시각 차 ≤ 300초(아니면 401, 비밀 없음 503) — 파싱·저장 전.
+- `url_verification` → `{"challenge": …}`. `event_callback` → `runtime_slack_event(조직 slug, team_id, event_id, event.user, event.type)`: event_id 중복이면(전달 실패 상태 제외) 200 `duplicate`, 조직이 Slack을 선택하고 그 team의 활성 앱이 있고 보낸 사람의 활성 Slack 계정·활성 구성원·활성 비서가 있으면 `routed` + `integration/external_roundtrip`(allow, `slack_event`, 구성원) — 아니면 `denied` + `integration/slack_event_denied`(이유), 둘 다 200(재시도 안 시킴). 그 밖 형식 400, DB 실패 503(기록 없음 → Slack 재시도).
+- 전달(선택): `OAOS_COMPANY_SLACK_FORWARD_URL`(루프백 `http://`만, `{profile}` = 구성원의 살아 있는 C19 프로필 — Hermes 다중 프로필 게이트웨이의 `/p/<profile>/webhooks/<route>`)로 `{"oaos": {actor, profile, event_id, team_id}, "slack": <event>}`, Hermes 웹훅 플랫폼의 generic V2 서명(`X-Webhook-Timestamp`, `X-Webhook-Signature-V2` = HMAC-SHA256(`OAOS_COMPANY_SLACK_FORWARD_SECRET`, `<시각>.<본문>`), `X-Request-ID` = event_id — Hermes `gateway/platforms/webhook.py`에서 확인). 2xx면 `forwarded`·200, 아니면 `forward_failed`·503(Slack 재시도가 다시 처리된다). 템플릿에 `{profile}`이 있는데 구성원 프로필이 없으면 `forward_failed`·200(재시도로 나아지지 않음).
+- 감사·응답에 메시지 본문은 없다(이벤트 종류만).
+
+### 14.3 프로필 동기화의 갱신 (R3 연결)
+
+`profile sync`가 내보낼 수 없는(남은 수명 60초 미만) 접근 토큰을 만나면, 봉투에 refresh 토큰이 있고 §14.1 설정이 있을 때 `grant_type=refresh_token`으로 새 접근 토큰을 받아 같은 결속으로 다시 봉인해 `rotate_personal_secret`(세대 +1) 후 내보낸다. refresh 토큰은 Vault에만 있다(공급자가 새 refresh 토큰을 주지 않으면 이전 것을 유지). `profile check`(read-back)는 갱신하지 않는다.
+
+### 14.4 시험
+
+| 시험 | 내용 | 결과(2026-12-03) |
+|---|---|---|
+| 단위 `cargo test -p oaos-company` | state 서명·세션 결속·만료·공급자 바꿔치기·형식, PKCE, 끝점 검사·설정, 토큰 응답(refresh 유지·만료 상한), Slack 서명·300초 창, 전달 URL(루프백·프로필), Hermes V2 서명 | 통과 |
+| `editions/company/readback/integration-runtime-readback.sql` | 실행 역할 직접 접근 없음·정의자 소유, OAuth 상태 시작 규칙(세션·선택·종류·5개 제한)·소비(다른 세션·재사용·공급자·미지), Slack 라우팅·중복·미등록·다른 workspace·잘못된 ID·전달 실패 재시도·감사 | 스모크에서 통과 |
+| `bootstrap/tests/company-oauth-slack-smoke.sh` | 028·정의자 5개, SQL 계약과 회귀(실행 역할 SELECT 부여 시 실패). 가짜 공급자(PKCE 검사, 코드 1회, 사용자 정보)·가짜 Hermes 웹훅(V2 서명 검사): 세션 없음·미선택·잘못된 종류, 동의 URL 파라미터, 상태 해시 저장, 다른 세션·변조·만료·재사용 거부, SameSite 중계, 실제 교환·왕복·위임·C13 증거, 감사·출력에 토큰·코드 없음, Python `vault`로 구성원 1 결속만 열림, 다른 도메인·이미 묶인 subject·취소 거부와 감사, 짧은 토큰 재동의 → `profile sync`가 갱신·회전·프로필에 새 토큰만, Slack url_verification·서명·시각·무서명, 라우팅·프로필 경로·V2 서명·본문, 중복, 미등록·다른 workspace, 전달 실패 503 → 재시도 전달, 프로필 없는 구성원, C11 증거, 감사에 메시지 없음 | 통과 |

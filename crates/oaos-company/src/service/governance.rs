@@ -155,7 +155,7 @@ pub fn digest_ok(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn token_ok(value: &str) -> bool {
+pub(crate) fn token_ok(value: &str) -> bool {
     (32..=128).contains(&value.len())
         && value
             .bytes()

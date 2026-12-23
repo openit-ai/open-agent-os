@@ -8,11 +8,13 @@
 |---|---|
 | `pre_tool_call` | `POST /company/api/v1/authorize` — 액션 `tool.<toolset>.<tool>`(도구 레지스트리의 toolset) 또는 `mcp.<server>.<tool>`(toolset `mcp-<server>`), 정규화한 인자의 SHA-256(비밀 이름 값·1 KiB 넘는 본문은 해시로 바꾼 뒤 계산, 인자 값은 보내지 않음). `allow`면 실행, `pending`·`deny`면 `{"action": "block"}`. `pending` 메시지는 "관리자 승인 대기(요청 #id, 10분) — 승인 후 다시 요청하세요". Hermes 자체 승인 게이트(`approve`)는 쓰지 않는다(요청자 본인이 승인할 수 있으므로). |
 | `post_tool_call`, `on_session_start`, `on_session_end` | `POST /company/api/v1/audit` — 상태·소요 시간·플랫폼 같은 요약만(결과 본문·인자 없음). 실패해도 Hermes에 예외를 올리지 않는다. |
-| `llm_request` 미들웨어 | `POST /company/api/v1/route` — 판정된 `model`만 바꾼다. 거부·오류면 어떤 공급자도 받지 않는 `oaos-route-denied`로 바꾼다. |
+| `llm_request` 미들웨어 | `POST /company/api/v1/route` — 판정된 `model`로 바꾸고 `extra_headers`에 Company LLM 게이트웨이 머리글(`X-OAOS-Profile`·`X-OAOS-Actor`·`X-OAOS-Task-Class`·`X-OAOS-Request-Id`, 필요하면 `X-OAOS-Sensitivity`)을 더한다(R4). 거부·오류면 `oaos-route-denied`로 바꾸고 머리글은 없다 — 프로필의 공급자인 게이트웨이가 둘 다 거부한다. |
 
 **실패 시 차단(fail-closed)**: 시간 초과·연결 실패·토큰 오류·예상 밖 응답은 차단이다. 예외는 하나 — 60초 안에 정책 `allow`(읽기 도구)로 판정된 같은 액션은 API가 잠시 응답하지 않아도 실행한다. Hermes도 `pre_tool_call` 예외·시간 초과(`plugins.hook_callback_timeout`, 기본 30초)를 차단으로 처리한다.
 
 ## 설정 (프로필 환경, 예: `<HERMES_HOME>/.env`)
+
+다중 프로필 게이트웨이(`gateway.multiplex_profiles: true`, `gateway.profile_routes`에 필요)에서는 한 프로세스가 모든 프로필을 서비스해 `os.environ`이 시작 프로필의 것이다. 그래서 아래 값은 Hermes 프로필 비밀 범위(`agent.secret_scope.get_secret_str`)로, 토큰 파일 기본 경로는 문맥 홈(`hermes_constants.get_hermes_home()`)으로 읽는다(ADR 0001 R3). Hermes 밖(시험·CLI)에서는 프로세스 환경을 쓴다. C19(`oaos-company profile provision`)가 프로필 `.env` 관리 블록에 `OAOS_GOVERNANCE_PROFILE`을, 프로필에 `oaos-governance.token`(0600)을 쓴다.
 
 | 이름 | 기본값 | 뜻 |
 |---|---|---|
@@ -22,6 +24,7 @@
 | `OAOS_GOVERNANCE_ACTOR` | 없음 | 게이트웨이 ACTOR가 없을 때만(소유자 CLI). 개인 프로필 토큰이면 그 구성원만 통과 |
 | `OAOS_GOVERNANCE_TIMEOUT` | 5 | 요청 시간 제한(초, 0.5~25) |
 | `OAOS_GOVERNANCE_TASK_CLASS` | `default` | `/route`에 보낼 작업 분류 |
+| `OAOS_GOVERNANCE_SENSITIVITY` | `normal` | `sensitive`면 premium 모델로 보내지 않는다(`/route`·게이트웨이) |
 
 요청자는 `gateway.session_context.get_session_env("HERMES_SESSION_ACTOR_ID")`(이번 턴을 보낸 사람의 Project 사용자 ID)다. 공유 채널에서도 ACTOR 기준으로 판정한다.
 
@@ -42,7 +45,7 @@ bash editions/company/plugins/oaos-governance/install.sh --enable ~/.hermes/prof
 bash editions/company/plugins/oaos-governance/install.sh --check ~/.hermes/profiles/alice
 ```
 
-- 공유 프로필(그룹 채널용)은 `--member` 없이 발급한다. 개인 자격이 필요한 도구는 개인 프로필에서만 허용하는 정책·프로필 자동화는 ADR 0001 R3에서 한다.
+- 공유 프로필(그룹 채널용)은 `--member` 없이 발급한다. 구성원 프로필은 C19가 자동으로 만든다: `oaos-company profile provision ENV --member <Project 사용자 ID>`(프로필·이 플러그인·구성원 결속 토큰·경로), [서비스 명세 §12](../../../../docs/spec/company-service.md).
 - Git 커밋으로 고정하려면 Hermes 공식 경로도 쓸 수 있다: `hermes plugins install <저장소> --ref <40자 커밋 SHA> --enable`(Hermes는 HEAD가 그 SHA가 아니면 설치를 거부한다). 이 경우에도 3)의 `--check`로 파일 해시를 확인한다.
 - 토큰 회수: `oaos-company governance revoke ~/.config/oaos-company/.env --profile alice` — 다음 호출부터 401이고 플러그인은 모든 도구를 차단한다. 다시 발급하면 이전 토큰은 자동으로 폐기된다.
 - 플러그인 파일을 고치면 `SHA256SUMS`를 함께 고쳐야 한다(`company-governance-smoke.sh`가 확인).

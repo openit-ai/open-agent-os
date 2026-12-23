@@ -9,8 +9,9 @@
 //! without an approved positive cap. Credentials are absent: the caller's `call` resolves them.
 //!
 //! The ADR 0001 governance API (`/company/api/v1/route`, R3-c) re-checks the database decision
-//! with [`Model::usable`]; the fallback [`Router`] waits for the LLM gateway (ADR 0001 R4) and
-//! until then only the unit tests use it.
+//! with [`Model::usable`], and so does the LLM gateway (ADR 0001 R4, `service::llm_gateway`),
+//! which applies the same one-fallback rule itself because it relays streams; the [`Router`]
+//! interface stays for the unit tests that pin the rule.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::HashMap;

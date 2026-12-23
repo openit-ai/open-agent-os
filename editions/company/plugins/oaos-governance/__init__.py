@@ -12,20 +12,30 @@ itself. Each tool call goes to the Company governance API (``oaos-company serve`
   ``{"action": "block"}`` — never Hermes' own ``approve`` gate, whose approver may be the
   requester (ADR 0001 §3.4).
 * ``post_tool_call`` and the session hooks -> ``POST /company/api/v1/audit`` (summaries only).
-* ``llm_request`` middleware -> ``POST /company/api/v1/route``; only ``model`` is replaced.
+* ``llm_request`` middleware -> ``POST /company/api/v1/route``; ``model`` is replaced and the
+  envelope headers of the Company LLM gateway (``X-OAOS-Profile``, ``X-OAOS-Actor``,
+  ``X-OAOS-Task-Class``, ``X-OAOS-Request-Id``, optional ``X-OAOS-Sensitivity``) are added to
+  ``extra_headers``. The gateway (ADR 0001 R4, the profile's provider) decides again and
+  refuses any request without them, so a failed middleware cannot reach a provider.
 
 Fail closed: a timeout, connection error, bad token or unexpected answer blocks the tool
 call. The single exception is a 60-second cache of plain policy allows (the read-only tools
 of the bundle) so a short API restart does not stop reading. A route failure sets the model
 to ``oaos-route-denied``, which no provider serves.
 
-Configuration (the profile's environment, e.g. ``<HERMES_HOME>/.env``):
+Configuration (the profile's environment, e.g. ``<HERMES_HOME>/.env``). Under the multiplexing
+gateway that ``gateway.profile_routes`` needs, one process serves every member profile and
+``os.environ`` is the launch profile's: settings are read through Hermes' profile secret scope
+(``agent.secret_scope.get_secret_str``) and the token file through the context-local home
+(``hermes_constants.get_hermes_home``), so each routed turn uses its own profile's token
+(ADR 0001 R3). Outside Hermes (tests, the owner's CLI) the process environment is used.
 ``OAOS_GOVERNANCE_TOKEN_FILE`` (default ``<HERMES_HOME>/oaos-governance.token``) or
 ``OAOS_GOVERNANCE_TOKEN``; ``OAOS_GOVERNANCE_SOCKET`` (default
 ``~/.config/oaos-company/governance.sock``); ``OAOS_GOVERNANCE_PROFILE`` (default: the Hermes
 profile name); ``OAOS_GOVERNANCE_ACTOR`` (only when no gateway actor exists, e.g. the owner's
 CLI); ``OAOS_GOVERNANCE_TIMEOUT`` seconds (default 5, at most 25, below Hermes' 30-second hook
-limit); ``OAOS_GOVERNANCE_TASK_CLASS`` (routing task, default ``default``).
+limit); ``OAOS_GOVERNANCE_TASK_CLASS`` (routing task, default ``default``);
+``OAOS_GOVERNANCE_SENSITIVITY`` (``sensitive`` keeps work off premium models).
 """
 
 import hashlib
@@ -71,13 +81,27 @@ def _session_env(name):
         return os.environ.get(name, "")
 
 
+def _setting(name, default=""):
+    """A profile setting: Hermes' profile secret scope (multiplexed gateway), else the process
+    environment. A scope error (multiplexing with no scope) propagates: callers fail closed."""
+    try:
+        from agent.secret_scope import get_secret_str
+    except Exception:  # noqa: BLE001 - outside Hermes (tests, CLI)
+        return os.environ.get(name, default)
+    return get_secret_str(name, default) or default
+
+
 def _hermes_home():
-    home = os.environ.get("HERMES_HOME")
-    return home or os.path.join(os.path.expanduser("~"), ".hermes")
+    try:
+        from hermes_constants import get_hermes_home
+        return str(get_hermes_home())
+    except Exception:  # noqa: BLE001 - outside Hermes
+        home = os.environ.get("HERMES_HOME")
+        return home or os.path.join(os.path.expanduser("~"), ".hermes")
 
 
 def _profile():
-    name = os.environ.get("OAOS_GOVERNANCE_PROFILE", "")
+    name = _setting("OAOS_GOVERNANCE_PROFILE", "")
     if not name:
         try:
             from hermes_cli.profiles import current_profile_name
@@ -89,7 +113,7 @@ def _profile():
 
 
 def _actor():
-    return _session_env("HERMES_SESSION_ACTOR_ID") or os.environ.get("OAOS_GOVERNANCE_ACTOR", "")
+    return _session_env("HERMES_SESSION_ACTOR_ID") or _setting("OAOS_GOVERNANCE_ACTOR", "")
 
 
 def _session_key(session_id):
@@ -97,24 +121,24 @@ def _session_key(session_id):
 
 
 def _token():
-    token = os.environ.get("OAOS_GOVERNANCE_TOKEN", "")
+    token = _setting("OAOS_GOVERNANCE_TOKEN", "")
     if token:
         return token.strip()
-    path = os.environ.get("OAOS_GOVERNANCE_TOKEN_FILE") or os.path.join(
+    path = _setting("OAOS_GOVERNANCE_TOKEN_FILE", "") or os.path.join(
         _hermes_home(), "oaos-governance.token")
     with open(path, encoding="ascii") as handle:
         return handle.read().strip()
 
 
 def _socket_path():
-    return os.environ.get("OAOS_GOVERNANCE_SOCKET") or os.path.join(
+    return _setting("OAOS_GOVERNANCE_SOCKET", "") or os.path.join(
         os.path.expanduser("~"), ".config", "oaos-company", "governance.sock")
 
 
 def _timeout():
     try:
-        value = float(os.environ.get("OAOS_GOVERNANCE_TIMEOUT", "5"))
-    except ValueError:
+        value = float(_setting("OAOS_GOVERNANCE_TIMEOUT", "5"))
+    except Exception:  # noqa: BLE001 - bad number or no scope: the default
         value = 5.0
     return min(max(value, 0.5), 25.0)
 
@@ -344,15 +368,37 @@ def on_session_end(session_id="", completed=None, failed=None, interrupted=None,
                      "interrupted": bool(interrupted)})
 
 
+def _gateway_headers(request, envelope, task, sensitivity):
+    """Envelope headers for the Company LLM gateway, merged into ``extra_headers``."""
+    headers = request.get("extra_headers")
+    headers = dict(headers) if isinstance(headers, dict) else {}
+    headers.update({
+        "X-OAOS-Profile": envelope["profile"],
+        "X-OAOS-Actor": envelope["actor_id"],
+        "X-OAOS-Task-Class": task,
+        "X-OAOS-Request-Id": envelope["request_id"],
+    })
+    if sensitivity == "sensitive":
+        headers["X-OAOS-Sensitivity"] = "sensitive"
+    request["extra_headers"] = headers
+
+
 def llm_request(request=None, session_id="", **_kwargs):
-    """Middleware (sync): replace only ``model`` with the Company routing decision."""
+    """Middleware (sync): the Company routing decision replaces ``model``; the gateway envelope
+    headers are added."""
     request = dict(request or {})
     try:
-        task = os.environ.get("OAOS_GOVERNANCE_TASK_CLASS", "default") or "default"
-        answer = _call("route", dict(_envelope(session_id), task_class=task))
+        task = _setting("OAOS_GOVERNANCE_TASK_CLASS", "default") or "default"
+        sensitivity = _setting("OAOS_GOVERNANCE_SENSITIVITY", "normal") or "normal"
+        envelope = _envelope(session_id)
+        payload = dict(envelope, task_class=task)
+        if sensitivity == "sensitive":
+            payload["sensitivity"] = "sensitive"
+        answer = _call("route", payload)
         model = answer.get("model")
         if answer.get("decision") in ("allow", "fallback") and isinstance(model, str) and model:
             request["model"] = model
+            _gateway_headers(request, envelope, task, sensitivity)
             return {"request": request, "reason": "company route " + answer["decision"],
                     "source": "oaos-governance"}
         reason = "company route denied"
