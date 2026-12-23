@@ -14,14 +14,14 @@ use super::stages::{self, RTO_LIMIT};
 use super::{evidence, install};
 
 pub const USAGE: &str = "Usage: bash bootstrap/verify/company-verify.sh --phase cNN --read-back
-C01 through C18 read-back implemented. Exit: 0 = passed; 1 = failed; 2 = MANUAL (waiting for a person:
+C01 through C19 read-back implemented. Exit: 0 = passed; 1 = failed; 2 = MANUAL (waiting for a person:
 safe reboot, real administrator login, external round-trip, handover evidence); 3 = BLOCKED (prerequisite gate).
 ";
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|_| unreachable!())
 }
-static PHASE: LazyLock<Regex> = LazyLock::new(|| re(r"^c(0[1-9]|1[0-8])$"));
+static PHASE: LazyLock<Regex> = LazyLock::new(|| re(r"^c(0[1-9]|1[0-9])$"));
 
 /// `oaos-company verify --phase cNN --read-back`
 pub fn main(ctx: &Ctx, args: &[String]) -> i32 {
@@ -103,6 +103,7 @@ fn run_phase(ctx: &Ctx, phase: &str) -> Res {
         "c16" => c16(ctx),
         "c17" => c17(ctx),
         "c18" => c18(ctx),
+        "c19" => c19(ctx),
         _ => Err(FAILED),
     }
 }
@@ -1863,5 +1864,121 @@ fn c18(ctx: &Ctx) -> Res {
         "c18",
         "verified",
         "C18 E governance read-back passed: socket API, SQL contract, profile token and an approved assistant run",
+    )
+}
+
+// --- C19 -----------------------------------------------------------------------------------
+
+/// `company_c19_timer_ok`
+fn c19_timer_ok(ctx: &Ctx) -> bool {
+    let unit = format!(
+        "{}/oaos-company-profile-sync.service",
+        stages::unit_dir(ctx)
+    );
+    let text = ctx::read_text(&unit).unwrap_or_default();
+    let exec = format!(
+        "ExecStart={} profile sync {}",
+        stages::c19_bin(ctx),
+        common::env_file(ctx)
+    );
+    text.split('\n').any(|l| l == exec)
+        && text.split('\n').any(|l| l == "ProtectSystem=strict")
+        && common::unit_state(ctx, true, "is-enabled", "oaos-company-profile-sync.timer")
+            == "enabled"
+        && common::unit_state(ctx, true, "is-active", "oaos-company-profile-sync.timer") == "active"
+}
+
+/// `company_c19_files_ok`: `oaos-company profile check`.
+fn c19_files_ok(ctx: &Ctx) -> bool {
+    if !stages::c19_bin_ok(ctx) || !stages::c19_hermes_ok(ctx) {
+        return false;
+    }
+    let Some(hermes) = stages::c19_hermes_bin(ctx) else {
+        return false;
+    };
+    ctx.cmd(&stages::c19_bin(ctx))
+        .args(["profile", "check", &common::env_file(ctx)])
+        .env("OAOS_COMPANY_PLUGIN_DIR", stages::c19_plugin_dir(ctx))
+        .env("OAOS_COMPANY_HERMES_BIN", hermes)
+        .env("OAOS_COMPANY_HERMES_HOME", stages::c19_hermes_home(ctx))
+        .quiet()
+        .run()
+        .ok()
+}
+
+fn c19(ctx: &Ctx) -> Res {
+    if !all_verified(ctx, &["c05", "c10", "c18"]) {
+        return Err(blocked(
+            ctx,
+            "C19 read-back needs C05, C10 and C18 verified on E.",
+        ));
+    }
+    if !applied(ctx, "c19", false) {
+        return Err(blocked(ctx, "C19 has not been applied."));
+    }
+    settings(ctx)?;
+    db_prefix(ctx, &Prefix::phase("C19"), 11, || Ok(()))?;
+    let Some((org, _admin)) = common::admin_context(ctx) else {
+        return Err(blocked(
+            ctx,
+            "C19 read-back needs a single organization with an active administrator.",
+        ));
+    };
+    let mut t = Tally::default();
+    let recorded = query(
+        ctx,
+        "SELECT count(*) FROM company.schema_migrations WHERE version = 27",
+    )
+    .is_some_and(|v| v == "1");
+    t.row(ctx, 30, "Migration SHA-256/11 + 027", recorded);
+    t.row(
+        ctx,
+        30,
+        "Runtime role boundary",
+        common::runtime_boundary(ctx),
+    );
+    t.row(
+        ctx,
+        30,
+        "Profile SQL contract",
+        readback_ok(ctx, "c19-readback.sql", &[]),
+    );
+    t.row(ctx, 30, "Profile sync timer", c19_timer_ok(ctx));
+    t.row(ctx, 30, "Profile files and routes", c19_files_ok(ctx));
+    if t.fail > 0 {
+        summary(ctx, t.pass, t.fail, 0, 0);
+        return Err(FAILED);
+    }
+    let evidence = maint_query(
+        ctx,
+        &format!(
+            "SELECT
+      (SELECT count(*) FROM company.member_profiles p
+        JOIN company.members m ON m.org_id = p.org_id AND m.id = p.member_id
+       WHERE p.org_id = '{org}'::uuid AND p.state = 'active' AND m.state = 'active')
+      || '|' || (SELECT count(DISTINCT p.member_id) FROM company.member_profiles p
+        JOIN company.governance_tokens t ON t.org_id = p.org_id AND t.profile = p.profile
+         AND t.member_id = p.member_id AND t.state = 'active' AND t.last_used_at IS NOT NULL
+       WHERE p.org_id = '{org}'::uuid AND p.state = 'active')"
+        ),
+    )
+    .unwrap_or_default();
+    let first = evidence.split('\n').next().unwrap_or("");
+    let mut parts = first.splitn(2, '|');
+    let count = |v: Option<&str>| v.and_then(|v| v.parse::<u64>().ok());
+    let (live, used) = (count(parts.next()), count(parts.next()));
+    if !matches!((live, used), (Some(l), Some(u)) if l >= 2 && u >= 2) {
+        ctx.out(&format!("{:<30} MANUAL\n", "Two member assistants used"));
+        summary(ctx, t.pass, 0, 1, 0);
+        ctx.info("Let two members each run their own assistant through the multiplexing gateway, then rerun the read-back.");
+        return Err(Stop::Code(2));
+    }
+    rows(ctx, 30, &["Two member assistants used"]);
+    t.pass += 1;
+    summary(ctx, t.pass, 0, 0, 0);
+    ctx.stage_mark(
+        "c19",
+        "verified",
+        "C19 E member profile read-back passed: SQL contract, profile files, routes, sync timer and two members using their own assistants",
     )
 }

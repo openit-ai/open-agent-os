@@ -52,7 +52,7 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     ]
 });
 static ENVIRONMENT: LazyLock<Regex> = LazyLock::new(|| re(r"^E-[A-Za-z0-9_-]{1,64}$"));
-static PHASE: LazyLock<Regex> = LazyLock::new(|| re(r"^c(0[1-9]|1[0-8])$"));
+static PHASE: LazyLock<Regex> = LazyLock::new(|| re(r"^c(0[1-9]|1[0-9])$"));
 
 /// Python `re.match(pattern + "$")`: `$` also matches before one final newline.
 fn py_full_match(regex: &Regex, value: &str) -> bool {

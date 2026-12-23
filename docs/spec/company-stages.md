@@ -1,16 +1,16 @@
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
 <!-- Company edition: see LICENSE-COMPANY at the repository root. -->
-# Company 단계·검증 명세 — 설치기 C01~C18·read-back·증거 (ADR 0003 R3-d)
+# Company 단계·검증 명세 — 설치기 C01~C19·read-back·증거 (ADR 0003 R3-d, ADR 0001 R3)
 
-- 상태: 구현(R3-d, 2026-12-03). 1부(PR #74)는 명세·감사·C18 연결, 2부는 Rust 구현(`oaos-company install|verify|evidence|migrate schema`, §9). Shell 구현(`editions/company/install.sh`, `editions/company/stages/*.sh`, `editions/company/lib/{company,stage,migrate}.sh`, `bootstrap/verify/company-verify.sh`, `editions/company/verify/*.sh`, `editions/company/lib/evidence.py`)이 이 표의 기준 구현이고, R4까지 대체 경로로 남는다.
+- 상태: 구현(R3-d, 2026-12-03). C19(ADR 0001 R3 구성원 프로필, R3-e, 2026-12-03)는 §4.3·§5.2. 1부(PR #74)는 명세·감사·C18 연결, 2부는 Rust 구현(`oaos-company install|verify|evidence|migrate schema`, §9). Shell 구현(`editions/company/install.sh`, `editions/company/stages/*.sh`, `editions/company/lib/{company,stage,migrate}.sh`, `bootstrap/verify/company-verify.sh`, `editions/company/verify/*.sh`, `editions/company/lib/evidence.py`)이 이 표의 기준 구현이고, R4까지 대체 경로로 남는다.
 - 관련: [ADR 0003](../adr/0003-rust-language-transition.md) §2.1·§3 R3·§4, [ADR 0001](../adr/0001-company-runtime-governance.md) §6, [Company 계획](../company-plan.md), [Company 설계](../company-design.md), [Vault 명세](company-vault.md), [서비스 명세](company-service.md) §11, [`oaos` CLI 명세](oaos-cli.md) §1(상태)·§7(종료 코드).
 
 ## 1. 명령·종료 코드
 
 | 명령 | 옵션 | 종료 코드 |
 |---|---|---|
-| `bash editions/company/install.sh` | `--stage cNN`(한 번만, `c01`~`c18`) · `--dry-run` · `--status` · `--help` | 0 선택 단계 적용(`applied`, 검증 완료 아님) · 3 선행 조건·게이트 차단(`blocked`) · 1 오류(`failed`) 또는 사용법. **2는 쓰지 않는다** |
-| `bash bootstrap/verify/company-verify.sh` | `--phase cNN --read-back`(둘 다 필수) · `--help` | 0 통과 · 1 실패 · 2 MANUAL(사람 대기: 안전 재부팅, 실제 관리자 로그인, 외부 왕복, 인계 증거, C18 토큰·실사용) · 3 BLOCKED(선행 조건) — PR #62에서 통일 |
+| `bash editions/company/install.sh` | `--stage cNN`(한 번만, `c01`~`c19`) · `--dry-run` · `--status` · `--help` | 0 선택 단계 적용(`applied`, 검증 완료 아님) · 3 선행 조건·게이트 차단(`blocked`) · 1 오류(`failed`) 또는 사용법. **2는 쓰지 않는다** |
+| `bash bootstrap/verify/company-verify.sh` | `--phase cNN --read-back`(둘 다 필수) · `--help` | 0 통과 · 1 실패 · 2 MANUAL(사람 대기: 안전 재부팅, 실제 관리자 로그인, 외부 왕복, 인계 증거, C18 토큰·실사용, C19 두 구성원의 실사용) · 3 BLOCKED(선행 조건) — PR #62에서 통일 |
 | `bash editions/company/lib/migrate.sh` | `[--check] [--through N]` | 0 적용·이미 적용 · 3 대기(`--check`) 또는 DB·도구 없음 · 1 체크섬·이력 오류 |
 | `python3 editions/company/lib/evidence.py` | `PHASE CODE STARTED FINISHED STDOUT_FILE` | 0 경로 출력 · 2 인자 오류 |
 
@@ -21,7 +21,7 @@
 
 ## 2. 상태·로그
 
-- 상태 파일: `~/.oaos-install/company-state.json`(`OAOS_STATE_FILE`), 판(`OAOS_STATE_EDITION`) `company`, 단계 목록(`OAOS_STAGES`) `c01 … c18`. 형식·병합 규칙은 `oaos-cli.md` C-01~C-07(`bootstrap/lib/common.sh` `stage_mark`, Rust `crates/oaos-shared/src/state.rs`) 그대로다. 단계 이름 문법은 `[a-z]+` 또는 `c01`~`c18`(이 PR에서 `c17`→`c18`: 공용 Shell `stage_done`·`stage_mark`, `evidence.py`, 두 Rust 구현의 상태 코드가 같은 공유 크레이트 `oaos-shared`를 쓴다). `stage_done`은 `cNN`이면 `verified`만 완료다.
+- 상태 파일: `~/.oaos-install/company-state.json`(`OAOS_STATE_FILE`), 판(`OAOS_STATE_EDITION`) `company`, 단계 목록(`OAOS_STAGES`) `c01 … c19`. 형식·병합 규칙은 `oaos-cli.md` C-01~C-07(`bootstrap/lib/common.sh` `stage_mark`, Rust `crates/oaos-shared/src/state.rs`) 그대로다. 단계 이름 문법은 `[a-z]+` 또는 `c01`~`c19`(#74에서 `c17`→`c18`, R3-e에서 `c19`: 공용 Shell `stage_done`·`stage_mark`, `evidence.py`, 두 Rust 구현의 상태 코드가 같은 공유 크레이트 `oaos-shared`를 쓴다). `stage_done`은 `cNN`이면 `verified`만 완료다.
 - 설치기 결과 기록: 단계 함수 0 → 현재 `verified`가 아니면 `applied`(§4 메모 1), 3 → `blocked`(단계가 정한 메모 또는 메모 2), 그 밖 → `failed`(메모 3)·종료 1. 그 뒤 상태 표를 출력한다. 단계 안의 `die`(ERROR 줄)는 기록·표 없이 바로 1(감사 A3).
 - 로그: `~/.oaos/logs/company-YYYYMMDD.log`(`OAOS_LOG_NAME=company`, 0600, 지역 날짜), 줄 형식 `YYYY-MM-DDTHH:MM:SS±hhmm [LEVEL] 문장`, `redact_shell` 패턴으로 가림. INFO는 stdout, WARN·ERROR는 stderr. `--dry-run`·`OAOS_NO_LOG_FILE=1`이면 파일 없이 화면만.
 - 비밀 값은 인수·stdout·로그·상태·증거에 넣지 않는다. EnvironmentFile 값은 `env-key.py`의 표준입력으로만 쓴다.
@@ -73,6 +73,7 @@
 | c16 | c01–c05 c07 | 8 | 관리자 → §3.3 → G13 상태(환경 또는 DB) → 기본 모델·경로 → SKIP 또는 선택(정액·사용량: 서로 다른 관리자 두 명의 C07 승인) → 작업 경로 → 공급자 키 | … |
 | c17 | c01 c02 c10 c15, c16 verified 또는 SKIP | 12 | §3.2(의존 없음) → `pg_restore createdb dropdb` → 관리자 → §3.3 → 보존 타이머 설치·1회 실행 → 선택 연동 왕복 확인(`OAOS_COMPANY_C17_ROUNDTRIP`) → 서비스·백업 타이머 → boot-id → 검증 백업 재사용 또는 새 백업·기록 → 복구 드릴(스크래치 DB 복원·이력 비교·키 백업 `vault check-backup`·C04/C07/C08 read-back·RTO 14400초) → 인계 기록 | … |
 | **c18** | c07 c10 | 11 | §4.2 | C18 governance migrations and API socket confirmed; profile tokens and E read-back pending / C18 prerequisite, console binary, host or database gate pending / C18 migration or governance service check failed; inspect E backup and schema |
+| **c19** | c05 c10 c18 | 11 | §4.3 | C19 member profiles provisioned and sync timer enabled; E read-back pending / C19 prerequisite, console binary, Hermes CLI, host or database gate pending / C19 migration, profile provisioning or sync failed; inspect E backup, profiles and schema |
 
 (…는 `install.sh` `company_phase_notes`의 원문. 표에 다 옮기지 않은 문장은 그 함수가 정본이다.)
 
@@ -90,9 +91,21 @@
 6. `is-active` = `active`(아니면 `C18 console service is not active.` 1), 소켓 확인(아니면 `C18 governance socket is missing or not a 0600 socket of this account.` 1).
 7. 안내 INFO 4줄: 토큰 발급 명령(`oaos-company governance issue <ENV> --profile NAME [--member PROJECT_USER_ID] --out HERMES_HOME/oaos-governance.token`, 토큰은 0600 파일로만), 플러그인 `install.sh --enable HERMES_HOME`, 실제 비서 읽기·쓰기 대기·다른 관리자 승인·1회 실행 후 read-back. 토큰은 설치기가 만들지 않는다(프로필·구성원 결속은 운영자가 정한다, ADR 0001 §6).
 
+### 4.3 C19 구성원 프로필 (새 단계, ADR 0001 R3)
+
+1. §3.2 `company_stage_ready c19 c05 c10 c18`(C05 Vault, C10 콘솔, C18 거버넌스 API).
+2. 관리자 문맥 — 없으면 `C19 BLOCKED: a single organization with an active G10 administrator is required.` 3.
+3. C10이 복사한 바이너리 `~/.local/lib/oaos-company/oaos-company`가 실행 가능하고 `help`에 `oaos-company profile provision`이 있어야 한다 — 아니면 `C19 BLOCKED: the console binary must provide oaos-company profile; rerun C10 with the current binary.` 3.
+4. Hermes CLI(`OAOS_COMPANY_HERMES_BIN`, 기본 `hermes`를 `command -v`로 찾은 절대 경로)와 Hermes 홈(`OAOS_COMPANY_HERMES_HOME`, 기본 `~/.hermes`) 디렉터리 — 아니면 `C19 BLOCKED: the Hermes CLI and its home (OAOS_COMPANY_HERMES_BIN, OAOS_COMPANY_HERMES_HOME) are required on this account.` 3.
+5. §3.3 `c19 11`: 027은 `oaos-applied-with: 11` 보정이다.
+6. 플러그인 원본이 `SHA256SUMS`와 같을 때만 `install.sh`·`plugin.yaml`·`__init__.py`·`SHA256SUMS`를 `~/.local/lib/oaos-company/plugins/oaos-governance`(0700, 파일 0600, `install.sh` 0700)로 복사하고 복사본을 다시 확인 — 실패 `C19 pinned oaos-governance plugin copy failed.` 1.
+7. 단일 조직의 활성 구성원(`created_at`, `id` 순)마다 `oaos-company profile provision ENV --member <Project 사용자 ID>`(환경: 위 플러그인 경로·Hermes 절대 경로·홈) — 실패 `C19 member profile provisioning failed.` 1. 표준출력은 버린다(토큰은 원래 출력하지 않는다).
+8. `oaos-company-profile-sync.service`(oneshot, `EnvironmentFile`, `Environment=` 플러그인·Hermes 경로, `ExecStart=<바이너리> profile sync <ENV>`, `UMask=0077`, 작업 유닛 경화 + `ReadWritePaths=<Hermes 홈>`)·`.timer`(`OnBootSec=1min`, `OnUnitActiveSec=5min`) → `daemon-reload` → `enable --now` → enabled·active — 실패 `C19 profile sync timer could not be installed.` 1.
+9. INFO 2줄: 프로필 수와 내용, 그리고 이 계정에서 Hermes 다중 프로필 게이트웨이를 `hermes-gateway.service`가 아닌 이름으로 실행하라는 안내(C02 사전 점검이 그 유닛 이름을 Company 계정에서 거부한다 — §8 A9).
+
 ## 5. 검증 표
 
-모든 DB 검증(C03~C18)의 공통 앞부분: 의존 verified(아니면 `… read-back needs … verified on E.` 3) → 해당 단계 `applied|verified`(C11~C14·C16은 `SKIP`도; 아니면 `… has not been applied.` 3) → `deployment.conf`(3) → `PGHOST` 루프백(3) → `psql`(3) → `SELECT 1`(3) → RLS 우회 불가(3) → `migrate.sh --check --through N`(대기 3, 오류 1). 표의 행 라벨·폭은 원문 그대로다.
+모든 DB 검증(C03~C19)의 공통 앞부분: 의존 verified(아니면 `… read-back needs … verified on E.` 3) → 해당 단계 `applied|verified`(C11~C14·C16은 `SKIP`도; 아니면 `… has not been applied.` 3) → `deployment.conf`(3) → `PGHOST` 루프백(3) → `psql`(3) → `SELECT 1`(3) → RLS 우회 불가(3) → `migrate.sh --check --through N`(대기 3, 오류 1). 표의 행 라벨·폭은 원문 그대로다.
 
 | 단계 | `--through` | 행(폭) | 요약·종료 | MANUAL | 기록 |
 |---|---|---|---|---|---|
@@ -111,6 +124,7 @@
 | c16 | 8 | 선택이면 키 존재 → `.env` 0600 → SQL(`-v org -v admin`) → 7행 → SKIP: premium 없음 + `G13 premium routing SKIP` / 선택: `Task premium routing` | `PASS=7 … SKIP=1` 0 / `PASS=8` | — | SKIP / verified |
 | c17 | 12 | 인계 상태 없음·미완 → `Persisted handover evidence MANUAL` 2 → boot-id → 검증 백업·파일·`pg_restore --list` → 복구 드릴(RTO) → 선택 연동 왕복(없으면 MANUAL 2) → 서비스·백업 타이머 → 일일 백업 24시간 → 보존 타이머·48시간 정리 → 작업·정의자 역할 → 유닛 경화 → SQL → 12행(`%-30s`) | `PASS=n … SKIP=0|1` | 인계 증거, 외부 왕복 | verified |
 | **c18** | 11 | §5.1 | §5.1 | 토큰, 실제 비서 실행 | §5.1 |
+| **c19** | 11 | §5.2 | §5.2 | 두 구성원의 실제 비서 실행 | §5.2 |
 
 ### 5.1 C18 read-back (새 단계)
 
@@ -126,6 +140,18 @@
 하나라도 FAIL이면 `Summary: PASS=n FAIL=m MANUAL=0 SKIP=0`, 1. 이어서 유지보수 경로 읽기(수만): 활성 토큰 수 → 0이면 `Profile token issued MANUAL`, `PASS=6 … MANUAL=1`, 2. 활성 토큰 중 `last_used_at` 있는 수와 `tool.%` 승인 중 요청자와 다른 관리자가 결정하고 소비된(`consumed`) 수 → 어느 쪽이든 0이면 `Real assistant approval run MANUAL`, 2. 모두 있으면 `PASS=8`, verified `C18 E governance read-back passed: socket API, SQL contract, profile token and an approved assistant run`. MANUAL은 상태를 바꾸지 않는다.
 
 플러그인 `install.sh --check HERMES_HOME`은 프로필 위치를 E 설정이 모르므로 read-back 행이 아니다. 실제 비서 실행(토큰 사용 + 승인 소비)이 플러그인 설치의 증거다.
+
+### 5.2 C19 read-back (새 단계)
+
+앞부분은 공통(의존 c05·c10·c18) + 관리자 문맥(3). 행(`%-30s`):
+
+1. `Migration SHA-256/11 + 027` — `schema_migrations`의 27 한 행.
+2. `Runtime role boundary` — `company_db_runtime_boundary`.
+3. `Profile SQL contract` — `c19-readback.sql`을 실행 역할로(합성 고정값, 롤백): 실행 역할의 쓰기 권한 없음·정의자 소유, 구성원당 하나·이름당 한 구성원, 다른 구성원의 Vault 행 읽기·봉투 가져오기 거부, 구성원 결속 토큰의 다른 ACTOR 거부, 정지 시 프로필·토큰·자격 즉시 회수, 명시 회수, 감사.
+4. `Profile sync timer` — 동기화 유닛의 `ExecStart`·`ProtectSystem=strict` + 타이머 enabled·active.
+5. `Profile files and routes` — `oaos-company profile check ENV`(§[서비스 명세 12.4](company-service.md)) 종료 0.
+
+하나라도 FAIL이면 `Summary: PASS=n FAIL=m MANUAL=0 SKIP=0`, 1. 이어서 유지보수 경로 읽기(수만): 활성 구성원의 살아 있는 프로필 수와, 그 프로필의 구성원 결속 토큰이 요청에 응답한(`last_used_at`) 구성원 수 → 둘 중 하나라도 2 미만이면 `Two member assistants used MANUAL`, `PASS=5 … MANUAL=1`, 2. 모두 2 이상이면 `PASS=6`, verified `C19 E member profile read-back passed: SQL contract, profile files, routes, sync timer and two members using their own assistants`.
 
 ## 6. 증거 JSON (`evidence.py`)
 
@@ -152,6 +178,8 @@
 | A6 | `evidence.py`가 같은 길이의 비밀 값을 `set` 순서로 치환해 출력이 프로세스(해시 무작위화)마다 달라질 수 있다 | `evidence.py` `secret_values` | **이 PR에서 고침**: 길이 내림차순 + 코드 포인트 순 |
 | A7 | 단계 이름 문법이 `c01`~`c17`에 고정돼 C18을 기록할 수 없었다 | `common.sh` `stage_done`·`stage_mark`, `evidence.py` `main`, `state.rs` `is_company_stage` | **이 PR에서 고침**(`c18`까지) |
 | A8 | `install.sh show_table`·`c17-verify.sh`의 `$(...)` 안 heredoc은 macOS Bash 3.2가 해석하지 못한다. Company는 Ubuntu 전용이라 실행 영향은 없다 | 두 파일 | 그대로, 새 Shell에는 쓰지 않는다 |
+| A9 | C02 사전 점검(모든 단계의 §3.2)이 Company 계정에 `hermes-gateway.service`가 있으면 차단한다("Company account must be separate from the gateway account"). 그런데 거버넌스 소켓은 Company 계정 소유 0600이라 플러그인을 쓰는 Hermes 게이트웨이는 Company 계정에서 돌아야 한다(R2 README). 그 게이트웨이를 Hermes 기본 유닛 이름으로 설치하면 이후 모든 단계가 막힌다 | `c02.sh` `company_c02_preflight`, ADR 0001 §3.1 | R3-e에서 발견. C02는 그대로 두고(Project 게이트웨이 계정 분리 규칙), C19 안내와 명세가 다른 유닛 이름(`oaos-company-hermes.service` 등)을 요구한다. 게이트웨이 유닛 자동화는 남은 일([서비스 명세 §12.6](company-service.md)) |
+| E2 | 시험 기대값 변경(R3-e): 단계 수 18→19·도움말 `c01 through c19`, "잘못된 단계" 예시 `c19`→`c20`(`company-c02-smoke.sh`·`company-stages-diff.sh`·`state.rs`). C19가 유효해져서 바꿨다 | 스모크·차분·단위 시험 | 반영 |
 | E1 | 시험 기대값 변경: `company-smoke.sh`의 단계 수 17→18·도움말 `c01 through c18`, `company-c02-smoke.sh`의 "잘못된 단계" 예시 `c18`→`c19`. 단언을 약하게 한 것이 아니라 C18이 유효해져서 바꿨다 | 두 스모크 | 반영 |
 
 ## 9. Rust 구현 (R3-d 2부)
@@ -174,10 +202,11 @@
 
 | 시험 | 내용 |
 |---|---|
-| `cargo test -p oaos-shared` | 상태 문법 `c01`~`c18`, `c19`·`c00` 거부, `stage_done` |
-| `bootstrap/tests/company-smoke.sh`·`company-c02-smoke.sh` | 18단계 상태 표·도움말, `c19` 거부(E1) |
+| `cargo test -p oaos-shared` | 상태 문법 `c01`~`c19`, `c20`·`c00` 거부, `stage_done` |
+| `bootstrap/tests/company-smoke.sh`·`company-c02-smoke.sh` | 19단계 상태 표·도움말, `c20` 거부(E1·E2) |
+| `bootstrap/tests/company-c19-smoke.sh`(`pg_virtualenv`, 바이너리 필요) | 027 소유자 경로·정의자 6개, `c19-readback.sql`과 회귀 두 가지(실행 역할 쓰기 권한, 정지 트리거 제거), `profile provision|sync|check|revoke|list`(모의 Hermes CLI), 교차 사용 거부(API·멀티플렉스 범위의 플러그인), 만료·장수명 토큰·심은 자격, 정지·회수, C19 설치·read-back 두 구현(의존·바이너리·Hermes 게이트, 적용·타이머, MANUAL, 실사용 뒤 `PASS=6`·verified, 심은 자격 FAIL, 프로비저닝 실패 `failed`, 증거 JSON) |
 | `bootstrap/tests/company-governance-smoke.sh` §8 | C18 설치(의존 게이트·`blocked`, 바이너리 게이트, 적용·재시작 없음·안내), read-back(토큰 없음 MANUAL·`PASS=6`, 미사용 토큰 MANUAL, 실제 API 호출 후 `PASS=8`·verified, 토큰 미출력), 소켓 없음(read-back 1·두 행 FAIL, 설치 재시작 후 1·`failed`), 증거 JSON |
 | 기존 Company·Project·Personal 스모크 | 그대로 통과(상태 코드 변경 영향 확인) |
 | Company 스모크 전부, 바이너리 경로(`SMOKE_OAOS_COMPANY_BIN`) | 모든 스모크가 `OAOS_COMPANY_BIN`을 내보내 `install.sh`·`company-verify.sh`·`migrate.sh`가 `oaos-company`로 위임된다. CI는 호출 기록으로 `install --stage`·`verify --phase`·`migrate schema` 실행을 확인한다 |
-| `bootstrap/tests/company-stages-diff.sh`(`pg_virtualenv`, 바이너리 필요) | 같은 시나리오 40단계(도움말·상태·계획·사용법 오류·C01~C08·C11·C16 적용과 read-back·게이트 차단·C13/C16 잘못된 선택·C15/C17/C18 게이트·`migrate --check`)를 Shell과 Rust로 각각 새 DB·새 역할·같은 HOME에서 실행해 표준출력·표준오류·종료 코드·상태 파일·증거 JSON·외부 호출(인수 순서까지)을 시각·임의 이름·UUID 정규화 후 비교, 끝에 마이그레이션 이력·객체 소유자·스냅숏 비교. 이어서 `evidence.py`와 `oaos-company evidence`가 같은 입력(CRLF·유니코드·제어 문자·같은 길이 비밀 값·롤백 참조)에서 **바이트가 같은** 파일을 쓰는지 확인 |
+| `bootstrap/tests/company-stages-diff.sh`(`pg_virtualenv`, 바이너리 필요) | 같은 시나리오 41단계(도움말·상태·계획·사용법 오류·C01~C08·C11·C16 적용과 read-back·게이트 차단·C13/C16 잘못된 선택·C15/C17/C18 게이트·C19 계획·`migrate --check`)를 Shell과 Rust로 각각 새 DB·새 역할·같은 HOME에서 실행해 표준출력·표준오류·종료 코드·상태 파일·증거 JSON·외부 호출(인수 순서까지)을 시각·임의 이름·UUID 정규화 후 비교, 끝에 마이그레이션 이력·객체 소유자·스냅숏 비교. 이어서 `evidence.py`와 `oaos-company evidence`가 같은 입력(CRLF·유니코드·제어 문자·같은 길이 비밀 값·롤백 참조)에서 **바이트가 같은** 파일을 쓰는지 확인 |
 | `cargo test -p oaos-company` | 증거 직렬화(`indent=1`·`sort_keys`·`ensure_ascii=False`), 행·가림, 같은 길이 비밀 값 순서, 계획·메모 문장이 `install.sh`와 같음 |

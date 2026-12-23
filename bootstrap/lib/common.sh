@@ -163,7 +163,7 @@ PY
 stage_done() {
   local status
   status=$(stage_status "$1")
-  if [[ $1 =~ ^c(0[1-9]|1[0-8])$ ]]; then [[ $status == verified ]];
+  if [[ $1 =~ ^c(0[1-9]|1[0-9])$ ]]; then [[ $status == verified ]];
   else [[ $status == 'done' ]]; fi
 }
 
@@ -191,7 +191,7 @@ stage_mark() {
   local name=$1 status=$2 detail=${3:-} file tmp now edition stages
   edition=$(oaos_state_edition)
   stages=${OAOS_STAGES:-prep hermes llm telegram gateway wiki harness cron mail verify}
-  [[ $edition =~ ^[a-z]+$ && $stages =~ ^([a-z]+|c(0[1-9]|1[0-8]))(\ ([a-z]+|c(0[1-9]|1[0-8])))*$ ]] || die "Invalid edition stage configuration."
+  [[ $edition =~ ^[a-z]+$ && $stages =~ ^([a-z]+|c(0[1-9]|1[0-9]))(\ ([a-z]+|c(0[1-9]|1[0-9])))*$ ]] || die "Invalid edition stage configuration."
   [[ " $stages " == *" $name "* ]] || die 'Invalid stage name.'
   [[ ${OAOS_DRY_RUN:-0} != 1 ]] || die 'Internal error: state write during dry run.'
   [[ $status == pending || $status == 'done' || $status == applied || $status == verified || $status == SKIP || $status == blocked || $status == failed ]] || die 'Invalid state status.'

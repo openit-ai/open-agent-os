@@ -62,7 +62,7 @@ OAOS는 현재 Shell 75개, Python 28개, SQL 39개 파일로 구현돼 있다(m
 | R0 | 이 ADR · Cargo workspace(`Cargo.toml`·`rust-toolchain.toml`·`deny.toml`) · `crates/oaos` 골격(`version`·`help`) · CI `rust.yml`(fmt·clippy·test·cargo-deny, 4개 대상 빌드·체크섬) | CI 통과, ADR 승인 |
 | R1 | 포털: 기능 명세·차이 감사·시험 보강 후 Rust로 이전 | 명세 시험 + `project-portal-smoke.sh` 통과 · 3-OS CI 통과 · 측정 기록 |
 | R2 | `bootstrap/lib` 공용 기능과 verify 판정을 `oaos`로 이전 · 종료 코드 통일(§4) · `install.sh` 축소 · 태그 릴리스에 바이너리·`SHA256SUMS`·아티팩트 증명 게시 | 명세 시험 + 설치·verify·Personal/Project 스모크 통과 · Windows Git Bash 러너 통과 |
-| R3 | Company: 런타임 단일 진입점(ADR 0001 O2)을 Rust 서비스로 **새로 구현** · 콘솔·Vault·라우터 이전 · 설치기 C01~C18·read-back·증거 JSON 이전(R3-d, [단계 명세](../spec/company-stages.md)) · 연동 왕복(O3)과 C11~C14 단계별 verify·스모크 추가 · 부하 하네스(O8) | 명세 시험 + Company DB 스모크 통과 · Vault 키 회전·복구 드릴 통과 · O2·O3·O8 종료 |
+| R3 | Company: 런타임 단일 진입점(ADR 0001 O2)을 Rust 서비스로 **새로 구현** · 콘솔·Vault·라우터 이전 · 설치기 C01~C18·read-back·증거 JSON 이전(R3-d, [단계 명세](../spec/company-stages.md)) · 구성원 프로필 C19(R3-e, ADR 0001 R3) · 연동 왕복(O3)과 C11~C14 단계별 verify·스모크 추가 · 부하 하네스(O8) | 명세 시험 + Company DB 스모크 통과 · Vault 키 회전·복구 드릴 통과 · O2·O3·O8 종료 |
 | R4 | 운영 확인 후 옛 Python·Shell 구현 제거 · 설계서·에디션 README 현행화 | 제거 PR 병합 |
 
 옛 구현은 새 구현이 운영에서 확인된 뒤 별도 PR로 지운다. 실기기 설치 검증(V 트랙)은 이 전환의 완료 조건에 넣지 않는다.

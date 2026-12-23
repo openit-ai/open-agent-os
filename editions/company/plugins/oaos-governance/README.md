@@ -14,6 +14,8 @@
 
 ## 설정 (프로필 환경, 예: `<HERMES_HOME>/.env`)
 
+다중 프로필 게이트웨이(`gateway.multiplex_profiles: true`, `gateway.profile_routes`에 필요)에서는 한 프로세스가 모든 프로필을 서비스해 `os.environ`이 시작 프로필의 것이다. 그래서 아래 값은 Hermes 프로필 비밀 범위(`agent.secret_scope.get_secret_str`)로, 토큰 파일 기본 경로는 문맥 홈(`hermes_constants.get_hermes_home()`)으로 읽는다(ADR 0001 R3). Hermes 밖(시험·CLI)에서는 프로세스 환경을 쓴다. C19(`oaos-company profile provision`)가 프로필 `.env` 관리 블록에 `OAOS_GOVERNANCE_PROFILE`을, 프로필에 `oaos-governance.token`(0600)을 쓴다.
+
 | 이름 | 기본값 | 뜻 |
 |---|---|---|
 | `OAOS_GOVERNANCE_TOKEN_FILE` | `<HERMES_HOME>/oaos-governance.token` | 서비스 토큰 파일(0600). `OAOS_GOVERNANCE_TOKEN`이 있으면 그 값을 쓴다 |
@@ -42,7 +44,7 @@ bash editions/company/plugins/oaos-governance/install.sh --enable ~/.hermes/prof
 bash editions/company/plugins/oaos-governance/install.sh --check ~/.hermes/profiles/alice
 ```
 
-- 공유 프로필(그룹 채널용)은 `--member` 없이 발급한다. 개인 자격이 필요한 도구는 개인 프로필에서만 허용하는 정책·프로필 자동화는 ADR 0001 R3에서 한다.
+- 공유 프로필(그룹 채널용)은 `--member` 없이 발급한다. 구성원 프로필은 C19가 자동으로 만든다: `oaos-company profile provision ENV --member <Project 사용자 ID>`(프로필·이 플러그인·구성원 결속 토큰·경로), [서비스 명세 §12](../../../../docs/spec/company-service.md).
 - Git 커밋으로 고정하려면 Hermes 공식 경로도 쓸 수 있다: `hermes plugins install <저장소> --ref <40자 커밋 SHA> --enable`(Hermes는 HEAD가 그 SHA가 아니면 설치를 거부한다). 이 경우에도 3)의 `--check`로 파일 해시를 확인한다.
 - 토큰 회수: `oaos-company governance revoke ~/.config/oaos-company/.env --profile alice` — 다음 호출부터 401이고 플러그인은 모든 도구를 차단한다. 다시 발급하면 이전 토큰은 자동으로 폐기된다.
 - 플러그인 파일을 고치면 `SHA256SUMS`를 함께 고쳐야 한다(`company-governance-smoke.sh`가 확인).

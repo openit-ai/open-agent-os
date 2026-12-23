@@ -13,7 +13,7 @@
 |---|---|---|---|---|
 | C-01 | 경로는 `~/.oaos-install/state.json`(`OAOS_STATE_FILE`로 변경 가능). Company는 `~/.oaos-install/company-state.json` | `common.sh:5`, `company-verify.sh:36` | 구현 | 시험(`platform-smoke.sh:323-345`) |
 | C-02 | 형식: `{edition, updated_at, editions:{<edition>:{updated_at, stages}}, stages}`. 최상위 `stages`는 마지막에 쓴 에디션의 사본이다. 읽을 때는 `edition`이 자기 것일 때만 최상위 `stages`를 쓰고, 아니면 `editions[<edition>].stages`를 쓴다. 쓸 때는 최상위 사본을 먼저 이전 에디션 칸에 접어 넣는다 | `common.sh:60-98, 146-154` | 구현 | 시험(`platform-smoke.sh:339`) |
-| C-03 | 단계 값: `pending`·`done`·`applied`·`verified`·`SKIP`·`blocked`·`failed`. `stage_done`은 `c01`~`c18`이면 `verified`, 나머지는 `done`일 때만 참이다 | `common.sh:100-105, 130` | 구현 | 시험(`platform-smoke.sh:323-331`) |
+| C-03 | 단계 값: `pending`·`done`·`applied`·`verified`·`SKIP`·`blocked`·`failed`. `stage_done`은 `c01`~`c19`이면 `verified`, 나머지는 `done`일 때만 참이다 | `common.sh:100-105, 130` | 구현 | 시험(`platform-smoke.sh:323-331`) |
 | C-04 | 쓰기 검증: 에디션 이름 `[a-z]+`, 선언된 단계(`OAOS_STAGES`)만 허용, 드라이런 중 쓰기 금지, Personal 필수 단계는 `SKIP` 금지, `SKIP`에는 사유가 필요하다 | `common.sh:123-137` | 구현 | 시험(`platform-smoke.sh:329-330`) |
 | C-05 | 원자적 쓰기: 같은 디렉터리에 임시 파일 → 600(W는 ACL) → 내용 작성 → `mv`. W는 이동 뒤 보호를 다시 읽는다 | `common.sh:138-188` | 구현 | 간접. `oaos state mark`는 임시 파일·fsync·rename으로 쓰고 실패하면 임시 파일만 지운다(단위 시험은 정상 경로) |
 | C-06 | 병합 로직을 `jq` 판과 Python 판 두 벌로 구현한다. `jq`가 있으면 `jq`를 쓴다 | `common.sh:145-183` | 구현(+`oaos state`, 2026-12-01) | 시험(`state-diff.sh`: `jq`·Python·`oaos` 세 판을 같은 무작위 기록 640건으로 대조, CI) |

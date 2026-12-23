@@ -13,6 +13,7 @@ pub fn plan(stage: &str) -> String {
         "c10" => "C10 plan: require C02, C03 and C09 verified and C02 E host gates, check DB/RLS role, back up E DB, apply the console migration through 011, install the console with the HTTPS G10 setup link, keep the console secret and Project API values in the Company EnvironmentFile, then read back the HTTPS G10 link through the local TLS path, the setup/login SQL contract before G10 completes, and a real administrator login with two mappings afterwards. No changes made.".to_owned(),
         "c17" => "C17 plan: require C01, C02, C10 and C15 verified and C16 verified or SKIP and C02 E host gates, check DB/RLS role, back up E DB, apply handover migration 012 and amendment 018, install the daily retention timer and run it once, create a verified backup, restore it and the newest vault key backup into a scratch database, re-run the assistant isolation, audit and ACL search read-backs there and record the measured recovery time (failing above the 4-hour RTO), confirm systemd and reboot survival, require a confirmed external round-trip for each selected integration, and record the handover verdict and member revocation contract. No changes made.".to_owned(),
         "c18" => "C18 plan: require C07 and C10 verified and C02 E host gates, check DB/RLS role, require the single G10 organization and the C10 console unit on a verified oaos-company serve (the governance API lives only there), back up E DB, apply governance migrations 025/026 (amendments of 011), confirm the 0600 governance socket, then print the per-profile token and plugin commands (no token is printed). Read-back: migrations, runtime role boundary, the C18 SQL contract, socket health and no TCP route, then MANUAL until a profile token is issued and a real assistant run consumed an approval decided by a different administrator. No changes made.".to_owned(),
+        "c19" => "C19 plan: require C05, C10 and C18 verified and C02 E host gates, check DB/RLS role, require the single G10 organization, the console binary with the profile commands and the Hermes CLI, back up E DB, apply member profile migration 027 (amendment of 011), copy the pinned oaos-governance plugin, provision one Hermes profile per active member (profile, plugin, member-bound token file, gateway.profile_routes) and install the profile sync timer (no token or credential is printed). Read-back: migration, runtime role boundary, the C19 SQL contract, the sync timer and oaos-company profile check, then MANUAL until two member profiles are live and each answered a real assistant turn. No changes made.".to_owned(),
         "c16" => "C16 plan: require C01-C05 and C07 verified and C02 E host gates, check DB/RLS role, back up E DB, apply LLM routing migration, configure the default model and optional G13 premium routes with a standard fallback (usage billing only through a C07 approval decided by a second named administrator), then read back routing, billing approval, cap and owner isolation; G13 not selected records SKIP. No changes made.".to_owned(),
         "c07" => "C07 plan: require C01-C06 verified and C02 E host gates, check DB/RLS role, back up E DB, apply the policy/approval/audit migration, then read back default deny, explicit allow, admin-only one-time JIT approval with expiry and reuse denial, policy version invalidation, and the admin/member audit boundary. No changes made.".to_owned(),
         "c08" => "C08 plan: require C01-C06 verified and C02 E host gates, check DB/RLS role, back up E DB, apply the ACL search migration, then read back personal/shared ACL search, cross-owner denial, ACL change/invalidation/expiry, deletion and audit without content. No changes made.".to_owned(),
@@ -98,6 +99,11 @@ pub fn notes(stage: &str) -> [String; 3] {
             "C18 prerequisite, console binary, host or database gate pending".to_owned(),
             "C18 migration or governance service check failed; inspect E backup and schema".to_owned(),
         ],
+        "c19" => [
+            "C19 member profiles provisioned and sync timer enabled; E read-back pending".to_owned(),
+            "C19 prerequisite, console binary, Hermes CLI, host or database gate pending".to_owned(),
+            "C19 migration, profile provisioning or sync failed; inspect E backup, profiles and schema".to_owned(),
+        ],
         _ => [String::new(), String::new(), String::new()],
     }
 }
@@ -115,7 +121,7 @@ mod tests {
         );
         let shell = std::fs::read_to_string(path).expect("install.sh");
         let shell = shell.replace("$selected", "STAGE").replace("$1", "STAGE");
-        for n in 1..=18 {
+        for n in 1..=19 {
             let stage = format!("c{n:02}");
             if stage != "c01" {
                 let plan = plan(&stage).replace(&stage, "STAGE");

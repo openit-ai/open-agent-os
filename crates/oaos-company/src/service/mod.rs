@@ -24,6 +24,7 @@ pub mod db;
 pub mod governance;
 pub mod governance_cli;
 pub mod http;
+pub mod profiles;
 pub mod project_api;
 pub mod pyjson;
 pub mod util;
