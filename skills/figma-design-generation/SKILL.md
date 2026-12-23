@@ -26,7 +26,7 @@ The Hermes MCP client authenticates to Figma with OAuth 2.0 (dynamic client regi
 
 - A Figma account (Google SSO works). The remote MCP works on the free Starter plan; read-class tools are rate-limited (below).
 - Hermes with the Figma MCP server configured: `hermes mcp install figma` (catalog entry; endpoint `https://mcp.figma.com/mcp`, OAuth 2.0), then `hermes mcp login figma` once in a browser. The token is stored at `~/.hermes/mcp-tokens/figma.json` (~90 days); re-run the login command when it expires.
-- Verify: `hermes mcp test figma` → Connected, 40 tools discovered.
+- Verify: `hermes mcp test figma` → Connected, with `use_figma`, `create_new_file` and `get_screenshot` in the tool list.
 - Rate limits (official): read-class tools only — Starter **20/month** (any seat), View/Collab seats on paid plans 6/month, Dev/Full seats 200/day (10–15/min), Enterprise 600/day. Write-class tools (`create_new_file`, `use_figma`, `add_code_connect_map`, …) are **exempt**. Keep read calls (screenshots, metadata) deliberate.
 - Full guide (structure, verified results, step-by-step): [README.md](./README.md).
 

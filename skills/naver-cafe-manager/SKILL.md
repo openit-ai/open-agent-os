@@ -112,10 +112,11 @@ python3 scripts/collect.py --cafe <cafe-domain> --club-id <club-id> \
 
 ## Verification
 
-- Monitoring ✅ (2026-09-27): live sale-board fetch — 92 posts fetched, 1 new post detected inside the lookback window; the scheduled wrapper ran cleanly (exit 0).
-- Collection ✅: single article (title · body · 4 images) + board batch (2 articles).
-- Comment list ✅: 10 of 16 declared comments, author/text/time correct.
-- Post writing / comment writing: live register test left to the operator (target + approval) — review screenshot → register → confirm the live post/comment.
+- Monitoring: the board fetch returns posts, and only new ones inside the lookback window are printed.
+- Collection: title, body and images are saved, and `manifest.csv` lists every image.
+- Comment list: report visible and declared counts when they differ.
+- Post writing / comment writing: not live-tested. With the operator's approval, review the screenshot, register, then confirm the live post/comment.
+- Past test results: README §5.
 
 ## Cookie registration (hand this to a first-time user)
 

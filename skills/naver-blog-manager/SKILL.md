@@ -108,11 +108,6 @@ bash scripts/naver-blog-collect.sh <blog-id> [count] [--mode both|md|zip] [--spl
 2. For hundreds+ posts, collect incrementally with an archiver tool (→ tools below); small blogs are collected in full by the default pipeline.
 3. If images are expected to reach multi-GB, report scale/estimated size before starting.
 
-### Output & verification record
-
-- (2026-09-14) latest 10 posts of a test blog: MD 55KB, images 73/73 succeeded (82MB, widths 620–3840, JPG 59 + PNG 14, PNG originals preserved).
-- Split test: 73 images / 80MB → `--split 20` produced 4 parts (19.6–19.99MB each), 0 missing/duplicated, all parts integrity-checked.
-
 ## Endpoint facts (measured)
 
 - List: `blog.naver.com/PostTitleListAsync.naver?blogId=<id>&countPerPage=10&currentPage=<n>` — works. Non-standard JSON (`postList`). The `m.blog` variant returns empty.
@@ -133,7 +128,8 @@ bash scripts/naver-blog-collect.sh <blog-id> [count] [--mode both|md|zip] [--spl
 
 ## Verification
 
-- Collection ✅ (2026-09-27): latest 2 posts — `MD=` 12KB with original-resolution image URLs (full run: 73/73 images, see record above).
-- Monitoring ✅: baseline 10 posts → second run 0 new + `state.json` refreshed.
-- Comment list ✅: public post with comments — 10/10, count matched.
-- Post writing / comment registration: live registration test left to the operator (target designated) — review the screenshot → register → confirm on the live site.
+- Collection: the image count matches `manifest.csv`, and split parts have no missing or duplicated files.
+- Monitoring: a second run right after the baseline reports 0 new posts.
+- Comment list: the extracted count matches the declared count.
+- Post writing / comment registration: not live-tested. Review the screenshot, register, then confirm on the live site.
+- Past test results: README §5.
